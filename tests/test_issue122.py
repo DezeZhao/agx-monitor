@@ -186,6 +186,19 @@ print('0.3.0' if '--version' in sys.argv else 'agent-preset-registry sdk-jsonrpc
             self.assertTrue(auto.resident()['instance'])
             self.assertEqual(len(list(self.home.glob('launched-*'))), 2)
 
+    def test_new_request_after_failure_in_same_windows_clock_tick(self):
+        # Older Windows Python builds can report the same monotonic value
+        # throughout a short failure and a subsequent independent request.
+        with patch.object(auto, 'time', wraps=time) as clock, \
+                patch.object(auto, '_sdk_probe', return_value=(None, None)), \
+                patch.object(auto, '_start_sdk', side_effect=[ValueError('first exit'), ValueError('new launch')]) as start:
+            clock.monotonic.return_value = time.monotonic()
+            with self.assertRaisesRegex(ValueError, 'first exit'):
+                auto.resident()
+            with self.assertRaisesRegex(ValueError, 'new launch'):
+                auto.resident()
+            self.assertEqual(start.call_count, 2)
+
     def test_timed_out_child_reaped_but_other_registered_scheduler_not_killed(self):
         with patch.object(dispatch_worker, 'dsh_command', command), patch.dict(os.environ, START_DELAY='15'), \
                 patch.object(auto, '_SDK_START_TIMEOUT', 1.5):

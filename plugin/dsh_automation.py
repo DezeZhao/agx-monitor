@@ -398,7 +398,7 @@ def _reap_sdk(proc, keep):
         threading.Thread(target=proc.wait, daemon=True).start()
 
 
-def _resident_locked(folder, began, deadline):
+def _resident_locked(folder, began, deadline, began_ns):
     # The OS lock has no stale-file failure mode. The separate record shares
     # a failed generation with callers already waiting, and survives the
     # launcher's death between spawning a child and bridge registration.
@@ -411,14 +411,22 @@ def _resident_locked(folder, began, deadline):
             prior = {}
     except (FileNotFoundError, ValueError):
         prior = {}
+    # On Windows before Python 3.13 monotonic() can stay constant for a
+    # whole retry. Use the cross-process performance counter for ordering,
+    # keeping the old timestamp for workers still running the previous build.
+    failed_ns = prior.get('failed_ns')
+    if type(failed_ns) is int:
+        shared_failure = began_ns < failed_ns <= time.perf_counter_ns()
+    else:
+        failed = prior.get('failed')
+        shared_failure = type(failed) in (int, float) and began < failed <= time.monotonic()
+    if shared_failure and isinstance(prior.get('reason'), str):
+        raise ValueError(prior['reason'][:180])
     proc = None
     keep = False
     start_id = secrets.token_hex(16)
     pid = prior.get('pid')
     try:
-        if (type(prior.get('failed')) in (int, float) and began <= prior['failed'] <= time.monotonic()
-                and isinstance(prior.get('reason'), str)):
-            raise ValueError(prior['reason'][:180])
         while time.monotonic() < deadline:
             host, owner = _sdk_probe(deadline)
             if host:
@@ -447,16 +455,16 @@ def _resident_locked(folder, began, deadline):
         phase = 'cold start' if proc else 'waiting for existing scheduler'
         raise ValueError(f'DSH SDK timeout during {phase}. No prompt submitted.')
     except (OSError, ValueError, sqlite3.Error) as exc:
-        if not (type(prior.get('failed')) in (int, float) and began <= prior['failed'] <= time.monotonic()):
-            if isinstance(exc, ValueError):
-                reason = str(exc)
-            elif isinstance(exc, sqlite3.Error):
-                code = getattr(exc, 'sqlite_errorname', 'SQLite error')
-                reason = f'DSH SDK scheduler registration unavailable ({code}). No prompt submitted.'
-            else:
-                code = getattr(exc, 'winerror', None) or exc.errno
-                reason = f'DSH SDK startup I/O failed (OS error {code}). No prompt submitted.'
-            dsh_groups.atomic_write(marker, json.dumps(dict(failed=time.monotonic(), reason=reason[:180])).encode())
+        if isinstance(exc, ValueError):
+            reason = str(exc)
+        elif isinstance(exc, sqlite3.Error):
+            code = getattr(exc, 'sqlite_errorname', 'SQLite error')
+            reason = f'DSH SDK scheduler registration unavailable ({code}). No prompt submitted.'
+        else:
+            code = getattr(exc, 'winerror', None) or exc.errno
+            reason = f'DSH SDK startup I/O failed (OS error {code}). No prompt submitted.'
+        failure = dict(failed=time.monotonic(), failed_ns=time.perf_counter_ns(), reason=reason[:180])
+        dsh_groups.atomic_write(marker, json.dumps(failure).encode())
         raise
     finally:
         if proc is not None:
@@ -474,6 +482,7 @@ def _resident_locked(folder, began, deadline):
 
 def resident():
     import dispatch_log
+    began_ns = time.perf_counter_ns()
     began = time.monotonic()
     deadline = began + _SDK_START_TIMEOUT
     folder = root()
@@ -490,7 +499,7 @@ def resident():
         raise ValueError('Timed out waiting for DSH SDK startup. No prompt submitted.')
     try:
         with dispatch_log.locked(lock, timeout=max(0, deadline-time.monotonic())):
-            return _resident_locked(folder, began, deadline)
+            return _resident_locked(folder, began, deadline, began_ns)
     except dispatch_log.LockBusy as exc:
         raise ValueError('Timed out waiting for DSH SDK startup. No prompt submitted.') from exc
     finally:
