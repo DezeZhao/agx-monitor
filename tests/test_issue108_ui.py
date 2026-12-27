@@ -28,8 +28,12 @@ let writes=[],fail=false;
 async function run(){
   t.workspace_kind='in-place'; t.cwd='/repo';
   t.workspace={requested:'in-place',policy:'auto',actual:'in-place',directory:'/repo',source:'/repo',
-      shared_with:['other-1'],related:[{dispatch_id:'other-1',executor:'dsh',directory:'/repo'}],ready:true,
+      shared_with:['other-1'],related:[{dispatch_id:'other-1',executor:'dsh',directory:'/repo/sub',conversation_id:'chat-B'}],ready:true,
       snapshot:'none',waiting_for:[]};
+  state.chat_titles={'chat-B':'B <safe>'};
+  t.terminal_delivery={state:'confirming',batch:'ab'.repeat(32)};
+  t.dispatch_notices=[{sender:'monitor-1',target:'other-1',state:'received',created_ms:1700000000000},
+                      {sender:'monitor-2',target:'other-1',state:'uncertain',reason:'<safe>',created_ms:1700000000001}];
   frame.src='panel.html';
   await until(()=>q('#chat-feed .round-pair'),'initial panel');
   const hit=async s=>{
@@ -53,6 +57,15 @@ async function run(){
     const detail='.exec-content details[data-key$=":inplace"]';
     if(!q(detail)?.open)await hit(detail+' summary');
     check(q(detail).textContent.includes('other-1'),'peer details missing');
+    check(q('.receipt-delivery')?.textContent.includes(language==='en'?'Check delivery · Batch ababababab':'投递待核对 · 汇总 ababababab'),
+      'missing batch status');
+    check(q(detail).textContent.includes('B <safe> · chat-B · /repo/sub')&&!q(detail+' safe'),'peer chat or path missing');
+    const notices='details[data-key$=":notices"]';
+    if(!q(notices)?.open)await hit(notices+' summary');
+    check(q(notices).textContent.includes('monitor-1 → other-1') &&
+      q(notices).textContent.includes(language==='en'?'Received':'已接收') &&
+      q(notices).textContent.includes(language==='en'?'Check delivery':'待核对') &&
+      !q(notices+' safe') && q(notices).scrollWidth<=q(notices).clientWidth+1,'notice detail at '+width);
     await hit('#workspace-btn');
     const location='#workspace-location';
     if(!q(location).open)await hit(location+' summary');

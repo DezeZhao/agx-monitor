@@ -4,7 +4,7 @@ const parameters = {
   type:'object', additionalProperties:false, required:['message'],
   properties:{
     message:{type:'string', minLength:1, description:'Plain text. First 4000 Unicode characters previewed. Longer reports kept in full.'},
-    target:{type:'string',description:'Optional full Antigravity chat ID in the same enabled project. Defaults to the owner.'},
+    target:{type:'string',description:'Optional full Antigravity chat ID in the same enabled project. Defaults to the owner. Routing a report does not change management.'},
     dedupe_key:{type:'string', maxLength:96, pattern:'^[a-zA-Z0-9_.:-]{1,96}$'},
     delivery:{type:'string', enum:['record','wake']},
   },

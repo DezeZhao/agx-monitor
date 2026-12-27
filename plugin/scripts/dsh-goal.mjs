@@ -237,6 +237,8 @@ export async function driveGoal(ctx, agent, cfg, objective, emit) {
             } catch {
               input = {};
             }
+          if(data.name==='notify_dispatch'||(data.name==='run_code' && /notify_dispatch/.test(input?.code||'')))
+            input={redacted:true};
           emit('tool_call', { callId: data.callId, tool: data.name, input:data.name==='notify_commander'?{}:input });
         } else if (type === 'tool/result') {
           const m = data.message;

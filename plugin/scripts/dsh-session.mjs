@@ -579,7 +579,8 @@ export async function runNative(ctx, r, send, signal) {
     if (r.action && r.action !== 'run') throw Error('Invalid DSH action');
     await prepareDirectory();
     stops.push(watchChanges(ctx, agent, send));
-    if (r.private && r.attempt) stops.push(watchSteer(ctx, r.private, r.attempt, agent, r.request));
+    if (r.private && r.attempt) stops.push(watchSteer(ctx, r.private, r.attempt, agent, r.request,
+      ()=>own && !ended && !signal.aborted));
     if (r.private && r.attempt) stops.push(listenApprovals(ctx, agent, {
       dir:r.private, attempt:r.attempt, signal, cwd:expected.dir, readonly:permission === 'read-only',
       current:() => own && !ended,
@@ -664,7 +665,7 @@ export async function runNative(ctx, r, send, signal) {
             } catch {
               input = {};
             }
-          if (data.name==='notify_commander'||(data.name==='run_code' && /notify_commander/.test(input?.code||'')))
+          if (data.name==='notify_commander'||data.name==='notify_dispatch'||(data.name==='run_code' && /notify_(commander|dispatch)/.test(input?.code||'')))
             input = {redacted:true};
           send({ type: 'tool_call', callId: data.callId, tool: data.name, input:data.name==='notify_commander'?{}:input });
         }

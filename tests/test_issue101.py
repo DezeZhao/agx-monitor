@@ -70,6 +70,84 @@ class Projection(unittest.TestCase):
         self.assertEqual(follow['dsh_external'][-1]['reply'],'done')
         self.assertEqual(dsh_context.live('other','session-sync'),{})
 
+    def schedule_panel(self):
+        import dsh_context
+        self.control = dict(key="1"*64, instance="sdk-1", role="sdk")
+        self.tail = dict(request="", anchor="monitor-1", seq=15, time=70, source="schedule", status="running")
+        self.snapshot = dict(conversation="room", scheduleControl=self.control, turns=[self.tail])
+        reader = patch.object(dsh_context, "_snapshot", return_value=self.snapshot)
+        reader.start()
+        self.addCleanup(reader.stop)
+        def token():
+            data = self.server.get_codex_state(conversation_id='room').structuredContent
+            turn = data['sessions'][0]['turns'][-1]
+            self.assertNotIn("scheduleControl", turn)
+            self.assertNotIn("cancel_token", turn)
+            return turn.get("dsh_schedule_token")
+        return token
+
+    def test_schedule_stop_rejects_foreign_mixed_ended_and_replaced_turns(self):
+        import dsh_automation
+        token = self.schedule_panel()
+        old = token()
+        self.assertRegex(old, r'^schedule:[a-f0-9]{64}$')
+        self.tail.update(reply='streaming', updated=80)
+        self.assertEqual(token(), old)
+        stop = self.host.dashboard.stop_dispatch
+        with patch.object(dsh_automation, 'sdk_descriptor', side_effect=AssertionError('unrelated host')):
+            for did, run, owner in [('a', old, 'other'), ('missing', old, 'room'), ('a', 'schedule:unknown', 'room')]:
+                with self.assertRaises(ValueError):
+                    stop(did, run, owner)
+            for change in [dict(status='completed'), dict(source='user', scheduled=True),
+                           dict(request='monitor-1'), dict(owner='other')]:
+                with patch.dict(self.tail, change):
+                    self.assertIsNone(token())
+                    with self.assertRaises(ValueError):
+                        stop('a', old, 'room')
+            for change in [dict(sync_issue='retry'), dict(conversation='other'), dict(scheduleControl=None)]:
+                with patch.dict(self.snapshot, change):
+                    self.assertIsNone(token())
+                    with self.assertRaises(ValueError):
+                        stop('a', old, 'room')
+            self.control['key'] = '2'*64
+            self.assertNotEqual(token(), old)
+            with self.assertRaises(ValueError):
+                stop('a', old, 'room')
+
+    def test_schedule_stop_only_contacts_the_original_live_scheduler(self):
+        import dsh_automation
+        import dsh_native
+        token = self.schedule_panel()
+        run = token()
+        with (patch.object(dsh_automation, 'resident', side_effect=AssertionError('must not launch')),
+              patch.object(dsh_native, 'descriptor', side_effect=AssertionError('must not switch')),
+              patch.object(dsh_automation, 'sdk_descriptor') as descriptor,
+              patch.object(dsh_native, 'desktop_rows') as send):
+            host = dict(role='sdk', instance='sdk-1', scheduleStop=1)
+            for unavailable in [None, dict(host, role='desktop'), dict(host, instance='sdk-2'),
+                                dict(host, scheduleStop=0)]:
+                descriptor.return_value = unavailable
+                with self.assertRaises(ValueError):
+                    self.host.dashboard.stop_dispatch('a', run, 'room')
+            send.assert_not_called()
+            descriptor.return_value = host
+            send.side_effect = TimeoutError()
+            with self.assertRaises(ValueError):
+                self.host.dashboard.stop_dispatch('a', run, 'room')
+            send.assert_called_once()
+            send.side_effect = None
+            send.return_value = [dict(type='closed', ok=True)]
+            with self.assertRaises(ValueError):
+                self.host.dashboard.stop_dispatch('a', run, 'room')
+            send.return_value = [dict(type='result', data=dict(requested=True)), dict(type='closed', ok=True)]
+            result = self.server.cancel_monitor_dispatch('a', run, 'room')
+            self.assertTrue(result.structuredContent['requested'])
+            self.assertEqual(send.call_args.args[0], dict(host=host, sid='session-sync', owner='room',
+                action='stopScheduleTurn', instance='sdk-1', key=self.control['key']))
+        with self.server.routing.connection() as db:
+            self.assertEqual(tuple(db.execute("SELECT status,cancel_requested FROM jobs WHERE id='a'").fetchone()),
+                             ('completed', 0))
+
     def test_panel_reply_during_schedule_is_bound_to_the_same_occurrence(self):
         import dispatch_status
         routing = self.server.routing

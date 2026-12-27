@@ -157,6 +157,9 @@ def remove_receipts(db, group):
             if not directory.is_absolute() or directory.name != owner or directory.resolve() != directory:
                 continue
             for dispatch in dispatches:
+                if 'event_batch_files' in tables:
+                    import terminal_events
+                    terminal_events.cleanup(db, directory, dispatch)
                 if 'goal_checkpoints' in tables:
                     for payload, in db.execute("SELECT payload FROM goal_checkpoints WHERE dispatch=?", (dispatch,)):
                         path = directory / checkpoint_filename(payload)
@@ -188,10 +191,22 @@ def use_server_home():
     config = ROOT / "mcp_config.json"
     if config.is_file():
         settings = json.loads(config.read_text(encoding="utf-8-sig"))
-        entry = settings["mcpServers"][monitor_connection(settings)]
+        key = monitor_connection(settings)
+        entry = settings["mcpServers"][key]
         env = monitor_env(entry, ROOT)
         os.environ["CODEX_HOME"] = str(codex_home(env, cwd=ROOT))
         os.environ["DSH_HOME"] = str(dsh_home(env, cwd=ROOT))
+        return ROOT.name + "_" + key
+    return ROOT.name + "_monitor"
+
+
+def quiet_terminal(db, conversation, receipt):
+    if receipt.get("status") not in TERMINAL or receipt.get("pending_questions"):
+        return False
+    import dispatch_notices
+    import terminal_events
+    return (terminal_events.read(db, conversation, receipt) or terminal_events.requested_abort(db, receipt)
+            or dispatch_notices.silent(db, receipt))
 
 
 def deliver(event, emit=None):
@@ -218,6 +233,11 @@ def deliver(event, emit=None):
                     return {"decision": "deny", "reason": "Monitor is already delivering events for this dispatch."}
         return {"decision": "allow"}
     if phase == "PostToolUse" and safe_watches:
+        call = event.get("toolCall")
+        if isinstance(call, dict) and call.get("name") != "schedule":
+            import terminal_events
+            terminal_events.observe_tool(event, conversation, use_server_home(), artifacts)
+            return {}
         dispatch = timer_dispatch(event)
         if dispatch:
             use_server_home()
@@ -229,6 +249,8 @@ def deliver(event, emit=None):
                         if event_followup.watched(db, dispatch):
                             if event_followup.listener_ready(db) or routing.dsh_alerts.requires_events(db, dispatch):
                                 return {}  # A late timer must not override a healthy listener.
+                            if db.execute("SELECT 1 FROM event_outbox WHERE dispatch=? AND attempted_ms<>0", (dispatch,)).fetchone():
+                                return {}  # Keep the watch until the original send has been reconciled.
                             db.execute("DELETE FROM event_outbox WHERE dispatch=? AND attempted_ms=0", (dispatch,))
                             db.execute("DELETE FROM event_watches WHERE dispatch=? AND owner=?", (dispatch, conversation))
                         register_directory(db, conversation, artifacts)
@@ -346,6 +368,8 @@ def panel_notifications(conversation, artifacts, transaction=None):
             save_receipt(artifacts, dispatch, receipt, db=db)
             register_directory(db, conversation, artifacts)
             db.execute("UPDATE jobs SET panel_notified=1 WHERE id=?", (dispatch,))
+            if quiet_terminal(db, conversation, receipt):
+                continue
             notice = localize("面板回复已从 {1} 启动派单 {0}。状态：{2}。执行器：{3}。请读取 {4} 跟进本单，避免重复提交。",
                               dispatch, parent, receipt["status"], receipt["executor"], filename)
             steps.append({"systemMessage": {"systemMessage": notice}})
@@ -510,6 +534,10 @@ def read_watches(artifacts, watches, conversation, target, *, after_emit=None):
 
 
 def terminal_notice(dispatch, receipt, result):
+    if receipt["status"] in TERMINAL:
+        with routing.connection() as db:
+            if quiet_terminal(db, result.parent.name, receipt):
+                return {}
     notice = localize("派单回执 {0}: {1}。", dispatch, receipt["status"])
     if receipt.get("executor") in ("codex", "dsh"):
         notice += localize("执行器：{0}。", receipt["executor"])

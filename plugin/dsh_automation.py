@@ -285,49 +285,216 @@ root.mainloop()
     raise ValueError('Authorization declined. Keep the task and resubmit with notify_mode="off".')
 
 
-def sdk_descriptor():
+_SDK_START_TIMEOUT = 60
+_sdk_locks = {}
+_sdk_locks_guard = threading.Lock()
+
+
+def _sdk_descriptor():
+    """Read a descriptor atomically published by the SDK or a retained bridge."""
     f = root() / 'sdk-bridge.json'
-    try:
-        if f.is_symlink() or f.resolve()!=f or time.time()-f.stat().st_mtime>15 or (os.name!='nt' and f.stat().st_mode & 0o077):
+    for attempt in range(3):
+        try:
+            if f.is_symlink() or f.resolve() != f:
+                return None, False
+            stat = f.stat()
+            if (os.name != 'nt' and stat.st_mode & 0o077) or stat.st_size > 65536:
+                return None, False
+            row = json.loads(f.read_bytes())
+            if (isinstance(row, dict) and row.get('automation') == 2 and row.get('role') == 'sdk'
+                    and row.get('version') == 1 and isinstance(row.get('instance'), str) and row['instance']
+                    and type(row.get('port')) is int and 0 < row['port'] <= 65535
+                    and re.fullmatch('[0-9a-f]{64}', row.get('key', ''))):
+                return row, time.time() - stat.st_mtime > 15
+        except FileNotFoundError:
+            return None, False
+        except (OSError, ValueError, TypeError):
+            pass
+        if attempt < 2:
+            time.sleep(.025)
+    return None, False
+
+
+def sdk_descriptor():
+    row, stale = _sdk_descriptor()
+    if stale:
+        try:
+            dsh_native.connect(row, timeout=.3)[0].close()
+        except (OSError, ValueError):
             return None
-        row=json.loads(f.read_bytes())
-        if row.get('automation')==2 and row.get('role')=='sdk' and row.get('version')==1:
-            return row
-    except (OSError,ValueError,AttributeError):
-        pass
+    return row
+
+
+def _sdk_owner():
+    """A live registration guards a temporarily stale or missing descriptor."""
+    path = root() / 'automation.sqlite'
+    if not path.exists():
+        return None
+    if path.is_symlink() or path.resolve() != path:
+        raise ValueError('Unsafe DSH automation storage.')
+    with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=.2)) as db:
+        if not _has_scheduler(db):
+            return None
+        row = db.execute("SELECT instance,pid FROM scheduler_hosts WHERE host='sdk'").fetchone()
+    if row and type(row[1]) is int and 0 < row[1] <= 2**31-1 and routing.worker_alive(row[1]):
+        return row
+    return None
+
+
+def _sdk_probe(deadline):
+    host, _ = _sdk_descriptor()
+    while True:
+        try:
+            owner = _sdk_owner()
+            break
+        except sqlite3.OperationalError as exc:
+            # SQLite can be briefly busy while the winning process registers.
+            # Lack of a readable row is not permission to launch another SDK.
+            if not any(word in str(exc).lower() for word in ('locked', 'busy')):
+                raise
+            if time.monotonic() >= deadline:
+                raise ValueError('DSH SDK timeout checking scheduler registration. No prompt submitted.') from exc
+            time.sleep(.05)
+    if host:
+        try:
+            dsh_native.connect(host, timeout=max(.01, min(2, deadline-time.monotonic())))[0].close()
+        except ValueError as exc:
+            raise ValueError('DSH SDK host identity changed. No prompt submitted.') from exc
+        except OSError:
+            pass
+        else:
+            if owner and (host['instance'] != owner[0] or host.get('pid', owner[1]) != owner[1]):
+                raise ValueError('DSH SDK scheduler and bridge identities differ. No prompt submitted.')
+            return host, owner
+    return None, owner
+
+
+def _start_sdk(folder, start_id):
+    from dispatch_worker import dsh_command
+    env = {k:v for k,v in os.environ.items() if not k.startswith('AGCM_')}
+    env.update(DSH_HOME=str(folder.parent), AGCM_SDK_START=start_id)
+    args = [*dsh_command(folder, env), 'sdk-preset', '--patch', str(routing.ROOT/'dsh-resident.yml')]
+    if env.get('ANTIGRAVITY_MONITOR_DSH_STORED_AUTH') == '1':
+        args += ['--patch', str(routing.ROOT/'dsh-stored-auth.yml')]
+    try:
+        proc = subprocess.Popen(args, cwd=folder, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=os.name != 'nt', creationflags=dsh_native.FLAGS)
+    except OSError as exc:
+        raise ValueError(f'Could not start DSH SDK (OS error {exc.errno}). No prompt submitted.') from exc
+    return proc
+
+
+def _reap_sdk(proc, keep):
+    if not keep and proc.poll() is None:
+        try:
+            proc.terminate()
+            proc.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.wait(timeout=2)
+        except ProcessLookupError:
+            pass
+    if proc.poll() is None:
+        threading.Thread(target=proc.wait, daemon=True).start()
+
+
+def _resident_locked(folder, began, deadline):
+    # The OS lock has no stale-file failure mode. The separate record shares
+    # a failed generation with callers already waiting, and survives the
+    # launcher's death between spawning a child and bridge registration.
+    marker = folder / '.sdk-resident-state.json'
+    if marker.is_symlink() or marker.resolve() != marker:
+        raise ValueError('Unsafe DSH SDK startup state.')
+    try:
+        prior = json.loads(marker.read_bytes())
+        if not isinstance(prior, dict):
+            prior = {}
+    except (FileNotFoundError, ValueError):
+        prior = {}
+    proc = None
+    keep = False
+    start_id = secrets.token_hex(16)
+    pid = prior.get('pid')
+    try:
+        if (type(prior.get('failed')) in (int, float) and began <= prior['failed'] <= time.monotonic()
+                and isinstance(prior.get('reason'), str)):
+            raise ValueError(prior['reason'][:180])
+        while time.monotonic() < deadline:
+            host, owner = _sdk_probe(deadline)
+            if host:
+                if proc:
+                    # A CLI wrapper and the actual registered process can
+                    # have different PIDs. Never signal an unowned PID.
+                    keep = (host.get('startId') == start_id or host.get('pid') == proc.pid
+                            or not host.get('startId') and not host.get('pid'))
+                return host
+            if proc is None:
+                pending = (type(pid) is int and 0 < pid <= 2**31-1 and routing.worker_alive(pid)
+                           and type(prior.get('started')) in (float, int)
+                           and 0 <= time.monotonic() - prior['started'] < _SDK_START_TIMEOUT)
+                if not owner and not pending:
+                    proc = _start_sdk(folder, start_id)
+                    dsh_groups.atomic_write(marker, json.dumps(dict(pid=proc.pid, started=time.monotonic(),
+                                                                  start=start_id)).encode())
+            elif proc.poll() is not None and not owner:
+                # An independent launcher may have won the storage lock.
+                host, owner = _sdk_probe(deadline)
+                if host:
+                    return host
+                if not owner:
+                    raise ValueError(f'DSH SDK exited before startup (exit code {proc.returncode}). No prompt submitted.')
+            time.sleep(min(.1, max(0, deadline-time.monotonic())))
+        phase = 'cold start' if proc else 'waiting for existing scheduler'
+        raise ValueError(f'DSH SDK timeout during {phase}. No prompt submitted.')
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        if not (type(prior.get('failed')) in (int, float) and began <= prior['failed'] <= time.monotonic()):
+            if isinstance(exc, ValueError):
+                reason = str(exc)
+            elif isinstance(exc, sqlite3.Error):
+                code = getattr(exc, 'sqlite_errorname', 'SQLite error')
+                reason = f'DSH SDK scheduler registration unavailable ({code}). No prompt submitted.'
+            else:
+                code = getattr(exc, 'winerror', None) or exc.errno
+                reason = f'DSH SDK startup I/O failed (OS error {code}). No prompt submitted.'
+            dsh_groups.atomic_write(marker, json.dumps(dict(failed=time.monotonic(), reason=reason[:180])).encode())
+        raise
+    finally:
+        if proc is not None:
+            if not keep and proc.poll() is None:
+                # A registered scheduler may own live schedules even while
+                # its bridge is unavailable. A transient DB failure is not
+                # sufficient evidence that the process is safe to terminate.
+                try:
+                    owner = _sdk_owner()
+                    keep = bool(owner and owner[1] == proc.pid)
+                except (OSError, sqlite3.Error, ValueError):
+                    keep = True
+            _reap_sdk(proc, keep)
 
 
 def resident():
-    info=sdk_descriptor()
-    if info:
-        try:
-            test,_,_=dsh_native.connect(info)
-            test.close()
-            return info
-        except OSError:
-            pass
-    from dispatch_worker import dsh_command
-    env = {k:v for k,v in os.environ.items() if not k.startswith('AGCM_')}
-    env['DSH_HOME']=str(root().parent)
-    args=[*dsh_command(root(), env),'sdk-preset','--patch',str(routing.ROOT/'dsh-resident.yml')]
-    if env.get('ANTIGRAVITY_MONITOR_DSH_STORED_AUTH')=='1':
-        args+=['--patch',str(routing.ROOT/'dsh-stored-auth.yml')]
-    proc=subprocess.Popen(args, cwd=root(), env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL, start_new_session=os.name!='nt',creationflags=dsh_native.FLAGS)
-    threading.Thread(target=proc.wait,daemon=True).start()
-    for i in range(150):
-        time.sleep(.1)
-        host=sdk_descriptor()
-        if host:
-            try:
-                sock,_,_=dsh_native.connect(host)
-                sock.close()
-                return host
-            except OSError:
-                pass
-        if i>40 and proc.poll() is not None:
-            break
-    raise ValueError('Could not verify the isolated DSH scheduler. Check DSH version, storage and credentials.')
+    import dispatch_log
+    began = time.monotonic()
+    deadline = began + _SDK_START_TIMEOUT
+    folder = root()
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    lock = folder / '.sdk-resident.lock'
+    if folder.resolve() != folder or lock.is_symlink() or lock.resolve() != lock:
+        raise ValueError('Unsafe DSH SDK startup lock.')
+    host, _ = _sdk_probe(deadline)
+    if host:
+        return host
+    with _sdk_locks_guard:
+        mutex = _sdk_locks.setdefault(folder, threading.Lock())
+    if not mutex.acquire(timeout=max(0, deadline-time.monotonic())):
+        raise ValueError('Timed out waiting for DSH SDK startup. No prompt submitted.')
+    try:
+        with dispatch_log.locked(lock, timeout=max(0, deadline-time.monotonic())):
+            return _resident_locked(folder, began, deadline)
+    except dispatch_log.LockBusy as exc:
+        raise ValueError('Timed out waiting for DSH SDK startup. No prompt submitted.') from exc
+    finally:
+        mutex.release()
 
 
 def _notification_mode(db, dispatch):

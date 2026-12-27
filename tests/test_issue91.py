@@ -89,6 +89,11 @@ class Notifications(unittest.TestCase):
         self.assertEqual(alerts.authorize(args),alerts.options('silent'))
         with self.assertRaises(ValueError):
             alerts.authorize(args)
+        event['toolCall']['args'] = dict(Arguments=json.dumps(dict(args, conversation_id="wrong")))
+        hook()
+        self.assertEqual(alerts.authorize(args), alerts.options('silent'))
+        with self.assertRaises(ValueError):
+            alerts.authorize(args)
         event['artifactDirectoryPath']=str(self.root)
         hook()
         with self.assertRaises(ValueError):

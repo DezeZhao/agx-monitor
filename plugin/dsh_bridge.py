@@ -269,8 +269,13 @@ class SteerBridge:
             ack = read_record(ack_path)
             if (ack.get("steer_id") == steer_id and ack.get("attempt_id") == attempt
                     and ack.get("session_id") == session):
+                if steer.get("peer") and ack.get("state") not in (None, "accepted"):
+                    reason = "peer_turn_ended" if ack.get("state") == "unavailable" else "unconfirmed_steer"
+                    routing.mark_steer_failed(steer_id, reason)
+                    del self.pending[steer_id]
+                    continue
                 routing.mark_steer_delivered(steer_id)
-                preview = steer["message"].strip().replace("\n", " ")[:180]
+                preview = steer_id if steer.get("peer") else steer["message"].strip().replace("\n", " ")[:180]
                 trace["events"].append(dict(kind="commentary", ts="",
                     text=localize("插队指令已送达：{0}", preview)))
                 trace["last_event_ms"] = routing.now_ms()
@@ -287,6 +292,8 @@ class SteerBridge:
             self.pending[steer_id] = steer
             payload = dict(steer_id=steer_id, attempt_id=attempt, session_id=session, sequence=steer["sequence"],
                            message=steer["message"], delivery_mode=steer["delivery_mode"])
+            if re.fullmatch("peer-[a-f0-9]{64}", steer_id) and steer["fallback"] == "fail":
+                payload["peer"] = steer["peer"] = True
             tmp = self.dir / f"steer-{safe_id}.tmp"
             tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             os.replace(tmp, self.dir / f"steer-{safe_id}.json")

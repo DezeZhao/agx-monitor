@@ -137,7 +137,8 @@ def attest(event, args):
     status,folder = event_followup.host_state(owner)
     if not status or not folder or Path(event.get('artifactDirectoryPath') or '').resolve()!=folder.resolve():
         return False
-    if event['toolCall'].get('name')!='call_mcp_tool':
+    call = event['toolCall']
+    if call.get('name') != 'call_mcp_tool' and 'Arguments' not in call.get('args', {}):
         # Direct native calls may encode each argument separately as JSON.
         args = {key: json.loads(v) if isinstance(v,str) and (v.startswith('"') or
                 key in ('answers','expected_question_revision')) else v for key,v in args.items()}

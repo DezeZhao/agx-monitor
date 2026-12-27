@@ -151,6 +151,8 @@ def summary(conversation, dispatch_id, *, db=None, reconcile=True, final_message
                   handoff_from=job["handoff_from"] if native and native != job["handoff_from"] else None,
                   model=model, model_source=source, workdir=job["workdir"] or job["cwd"] or None,
                   updated_ms=job["updated"])
+    if job.get("dispatch_notices"):
+        result["dispatch_notices"] = job["dispatch_notices"]
     with (nullcontext(db) if db is not None else routing.connection()) as workspace_db:
         if workspace := routing.workspace_details(workspace_db, dispatch_id):
             result.update(workspace=workspace, workdir=workspace["directory"])
@@ -193,6 +195,9 @@ def summary(conversation, dispatch_id, *, db=None, reconcile=True, final_message
             result["error_detail"] = detail
     # The optimistic lock covers the dispatch, not the particular page requested.
     result["revision"] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
+    # Notification bookkeeping must not invalidate an optimistic continuation.
+    if job.get("terminal_delivery"):
+        result["terminal_delivery"] = job["terminal_delivery"]
     if terminal and paged:
         part = job["reply_page"] if job["reply"] else reply[final_message_offset:final_message_offset + final_message_limit]
         result.update(final_message=part, final_message_offset=final_message_offset,

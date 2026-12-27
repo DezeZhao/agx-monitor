@@ -24,6 +24,7 @@ from executables import npm_dsh_command
 from dsh_bridge import QuestionBridge, SteerBridge
 from interaction_io import stdout_queue
 import dispatch_log
+import dispatch_notices
 import dsh_file_changes
 import dispatch_workspace
 import workspace_names
@@ -75,12 +76,14 @@ def save(job, trace, status="running", *, native_session=None):
         data = {k: v for k, v in data.items() if k not in ("events", "pending_files", "files")}
         data["event_store"] = True
     with routing.connection(True) as db:
+        # A stop request can race an already completed or failed turn.
+        # Only the transport can report an actual interruption.
         saved = db.execute("""UPDATE jobs SET
-            status=CASE WHEN cancel_requested AND ?!='running' THEN 'aborted' ELSE ? END,
+            status=?,
             updated=?,ended_ms=?,trace=?,transport_kind=coalesce(?,transport_kind),
             native_turn_id=coalesce(?,native_turn_id),native_rollout_path=coalesce(?,native_rollout_path)
             WHERE id=? AND attempt_id IS ? AND status='running'""",
-            (status, status, stamp, stamp if status != "running" else None,
+            (status, stamp, stamp if status != "running" else None,
              json.dumps(data, ensure_ascii=False), trace.get("transport_kind"), trace.get("native_turn_id"),
              trace.get("native_rollout_path"), job["id"], attempt))
         if not saved.rowcount:
@@ -95,7 +98,7 @@ def save(job, trace, status="running", *, native_session=None):
         if trace.pop('_ack_forwarded', False):
             routing.update_forwarded_answer(db, job, delivered=True)
         if status != "running":
-            status = db.execute("SELECT status FROM jobs WHERE id=?", (job["id"],)).fetchone()[0]
+            stopped = db.execute("SELECT cancel_requested FROM jobs WHERE id=?", (job["id"],)).fetchone()[0]
             routing.release_resources(db, job["id"], attempt)
             candidate = trace.get("_text_question") if status == "completed" else None
             if candidate:
@@ -105,7 +108,7 @@ def save(job, trace, status="running", *, native_session=None):
             routing.finish_question_attempt(db, job["id"], attempt)
             if trace.get("dsh_request"):
                 import dsh_context
-                compact = dsh_context.take_queued(db,job["id"],status)
+                compact = dsh_context.take_queued(db, job["id"], "aborted" if stopped else status)
             elif trace.get("can_queue_compaction"):
                 import manual_compaction
                 compact = manual_compaction.take_queued(db, job["id"], attempt, trace)
@@ -296,7 +299,9 @@ def run_dsh(job, trace, diagnostics, control=None):
         steer_bridge = SteerBridge(private, job)
         env.update(AGCM_DSH_QDIR=private, AGCM_DSH_STEER_DIR=private, AGCM_DSH_ATTEMPT=job.get("attempt_id") or "",
                    AGCM_DSH_SESSION=job["resume"] or "")
-        options = job.get("dsh_options") or {}
+        # prepare() fills in the project binding, including for an empty
+        # options object. Keep that same object for desktop registration.
+        options = job.get("dsh_options") if job.get("dsh_options") is not None else {}
         goal_mode = options.get("mode") == "goal"
         if goal_mode:
             pos = args.index("--json")
@@ -334,6 +339,7 @@ def run_dsh(job, trace, diagnostics, control=None):
                     if options.get("scratch"):
                         source = trace.get("dsh_origin")
                     dsh_groups.enqueue(session, cwd, title, group=group, source=str(source or ""),
+                        target=options.get("target") if group == "existing" else None,
                         imported=bool(options.get("imported") or options.get("native_imported")),
                         automatic=bool(options.get("project_bound") or group == "project"),
                         skipLocal=options.get("skip_local"), scratch=options.get("scratch"),
@@ -347,7 +353,9 @@ def run_dsh(job, trace, diagnostics, control=None):
         save(job, trace)
         task.write(body)
         task.seek(0)
-        if flag.stat().st_size:
+        # The shared SDK may have taken up to a minute to become ready.
+        # A cancelled waiter must not send its prompt or stop the other clients.
+        if flag.stat().st_size or (job.get("attempt_id") and routing.attempt_cancelled(job["id"], job["attempt_id"])):
             return "aborted"
         trace["sending_prompt"] = True
         save(job, trace)
@@ -393,6 +401,7 @@ def run_dsh(job, trace, diagnostics, control=None):
                                     json.dumps(dict(id=goal["id"],action=request[0])).encode())
                                 control_sent = True
                         bridge.poll(session)
+                        dispatch_notices.poll_dsh(private, job, session)
                         changed = bridge_files(trace,bridge)
                         if steer_bridge.poll(session, trace) or changed:
                             save(job, trace)
@@ -468,9 +477,13 @@ def run_dsh(job, trace, diagnostics, control=None):
             return "aborted"
         if not cancelled and not stopped.is_set() and phase != "complete":
             return "failed"
+    if code == 0 and trace.get("reason") == "completed":
+        return "completed"
+    if trace.get("reason") in ("failed", "error"):
+        return "failed"
     if cancelled or stopped.is_set() or trace.get("reason") in ("aborted", "cancelled"):
         return "aborted"
-    return "completed" if code == 0 and trace.get("reason") == "completed" else "failed"
+    return "failed"
 
 
 def project_codex_command(trace, record, stamp):
@@ -559,8 +572,9 @@ def run_codex(job, trace, diagnostics):
             if value:
                 args += [win if windows else unix, value]
         args.append("-InPlace" if windows else "--in-place")
-        with subprocess.Popen(args, cwd=job["cwd"], stdout=subprocess.PIPE, stderr=diagnostics,
-                              env={**routing.codex_environment(), "ANTIGRAVITY_MONITOR_PYTHON": sys.executable,
+        with dispatch_notices.codex_peer(job) as peer, subprocess.Popen(
+                              args, cwd=job["cwd"], stdout=subprocess.PIPE, stderr=diagnostics,
+                              env={**routing.codex_environment(), **peer, "ANTIGRAVITY_MONITOR_PYTHON": sys.executable,
                                    "AGCM_WORKER_PID": str(os.getpid()),
                                    "AGCM_ATTEMPT_ID": (job["attempt_id"] or "") if "attempt_id" in job.keys() else ""},
                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as child:
@@ -579,6 +593,7 @@ def run_codex(job, trace, diagnostics):
                     continue
                 if forwarded and isinstance(record, dict) and record.get("type") == "turn.started":
                     trace["_ack_forwarded"] = True
+                    trace["prompt_received"] = True
                     save(job, trace)
                 if isinstance(record, dict) and record.get("type") in ("turn.failed", "error"):
                     error = record.get("error") or record

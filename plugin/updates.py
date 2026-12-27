@@ -147,6 +147,7 @@ def installed_version(root):
     return version if version_number(version) else ""
 
 
+_RUNTIME_2813 = ["dispatch_notices.py", "terminal_events.py", "scripts/dsh-dispatch.mjs", "mcp_input.py"]
 RUNTIME_FILES = """
 _yaml/__init__.py _yaml/composer.py _yaml/error.py _yaml/events.py _yaml/nodes.py _yaml/parser.py
 _yaml/reader.py _yaml/resolver.py _yaml/scanner.py _yaml/tokens.py cli_updates.py codex_app_server.py
@@ -164,7 +165,7 @@ scripts/monitor-view/bridge.mjs scripts/monitor-view/client.js scripts/monitor-v
 scripts/monitor-view/remote.mjs scripts/monitor-view/sync.mjs scripts/run-codex.ps1 scripts/run-codex.sh
 scripts/supervise_codex.py server.py session_export.py sidecars/followup/sidecar.json state_payload.py
 ui/app.html updates.py windows_job.py workspace_names.py
-""".split()
+""".split() + _RUNTIME_2813
 
 
 def missing_runtime(root):
@@ -173,7 +174,12 @@ def missing_runtime(root):
     for folder in ("_yaml", "scripts", "scripts/monitor-view", "sidecars", "sidecars/followup", "ui"):
         if (root / folder).is_symlink():
             return folder
+    # A still-loaded candidate may observe a complete v2.8.12 rollback.
+    # Report the version change as a reload, not a damaged installation.
+    rolled_back = installed_version(root) == "2.8.12"
     for rel in RUNTIME_FILES:
+        if rolled_back and rel in _RUNTIME_2813:
+            continue
         path = root / rel
         if not path.is_file() or path.is_symlink() or path.stat().st_size == 0:
             return rel

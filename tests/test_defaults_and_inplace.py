@@ -302,14 +302,14 @@ class DefaultsAndInPlaceTests(unittest.TestCase):
         self.assertEqual(ctx["global_defaults"]["codex"]["speed"], "fast")
         self.assertEqual(ctx["global_defaults"]["dsh"]["allow_subagents"], False)
 
-    def test_inplace_exclusive_lease_blocks_concurrent_writer(self):
+    def test_saved_inplace_default_allows_independent_writers(self):
         routing.save_global_defaults(default_executor="codex", workspace_mode="in-place")
         r1 = routing.prepare("chat-1", "w1", "task 1", str(self.repo))
         self.assertEqual(r1["status"], "running")
 
-        # Second concurrent write to the same repo in in-place mode must raise ResourceConflictError
-        with self.assertRaises(routing.ResourceConflictError):
-            routing.prepare("chat-2", "w2", "task 2", str(self.repo))
+        r2 = routing.prepare("chat-2", "w2", "task 2", str(self.repo))
+        self.assertEqual(r2["workspace"]["shared_with"], ["w1"])
+        self.assertEqual(r2["workspace"]["active"][0]["conversation_id"],"chat-1")
 
         # Only the user can release the fixed in-place choice for another chat.
         routing.save_workspace_mode("chat-3", "auto")

@@ -111,7 +111,7 @@ export function bindChildren(feed:HTMLElement, esc:(value:unknown)=>string, comp
     if (mounted.has(section)) return;
     mounted.add(section);
     const dispatch = section.dataset.children!, owner = section.dataset.owner!;
-    const scope = 'branches:'+JSON.stringify([owner,dispatch]);
+    const scope = 'branches:'+JSON.stringify([owner,dispatch,section.dataset.attempt || '']);
     let selected = targets.get(scope);
     if (!selected) {
       try {
@@ -121,7 +121,7 @@ export function bindChildren(feed:HTMLElement, esc:(value:unknown)=>string, comp
     }
     const tabs = [text('派单会话','Dispatch'),text('子代理','Subagents')];
     section.innerHTML = `<nav class="branch-tabs"><button type="button" aria-pressed="true">${tabs[0]}</button>
-      <button type="button" aria-pressed="false">${tabs[1]}</button></nav>
+      <button type="button" aria-pressed="false" ${dispatch ? '' : 'disabled'}>${tabs[1]}</button></nav>
       <div class="branch-pane" hidden>
         <div class="branch-list"></div>
         <div class="branch-split" tabindex="0" role="separator" aria-orientation="horizontal"
@@ -134,6 +134,14 @@ export function bindChildren(feed:HTMLElement, esc:(value:unknown)=>string, comp
       </div>`;
     const get = (cls:string) => section.querySelector<HTMLElement>('.branch-'+cls)!;
     const [main, children] = section.querySelectorAll<HTMLButtonElement>('nav button');
+    if (!dispatch) return;
+    main.onkeydown = children.onkeydown = event => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      event.preventDefault();
+      const button = event.key === 'ArrowLeft' ? main : children;
+      button.focus();
+      button.click();
+    };
     const pane=get('pane'), list=get('list'), history=get('history'), compose=get('compose'), split=get('split');
     let generation=0, timer:number|undefined, previous='', target:Branch|undefined, entries:Entry[] = [];
     let cursor:number|undefined;
@@ -163,13 +171,16 @@ export function bindChildren(feed:HTMLElement, esc:(value:unknown)=>string, comp
     function editor(child:Branch) {
       const draft=draftFor(child);
       const modes=child.delivery||[];
-      const writable=!!child.token&&!!modes.length;
-      const key=JSON.stringify([keyOf(child),child.token,modes,!writable&&!!draft.text]);
+      const writable=child.state==='running'&&!!child.token&&!!modes.length;
+      const key=JSON.stringify([keyOf(child),child.token,child.state,child.mode,modes,!writable&&!!draft.text]);
       if (compose.dataset.key!==key) {
         compose.dataset.key=key;
         if(!writable) {
-          compose.textContent=child.mode==='exec'?text('Codex exec 仅支持查看','Codex exec is read-only'):
-            text('只读 · 目标当前不接受输入','Read-only · Input unavailable');
+          compose.textContent=child.state==='completed' ? text('已完成 · 记录只读','Completed · Read-only history') :
+            ['failed','interrupted','unavailable','closed'].includes(child.state) ?
+              label(child.state)+text(' · 记录只读',' · Read-only history') :
+            child.mode==='exec' ? text('Codex exec 仅支持查看','Codex exec is read-only') :
+              label(child.state)+text(' · 目标当前不接受输入',' · Input unavailable');
           if(draft.text){
             const copy=document.createElement('textarea');
             copy.readOnly=true;copy.value=draft.text;copy.setAttribute('aria-label',text('保留的草稿','Retained draft'));
@@ -335,6 +346,13 @@ export function bindChildren(feed:HTMLElement, esc:(value:unknown)=>string, comp
     }
     main.onclick=()=>show(false);
     children.onclick=()=>show(true);
+    const retired = new MutationObserver(() => {
+      if (section.isConnected) return;
+      generation++;
+      window.clearTimeout(timer);
+      retired.disconnect();
+    });
+    retired.observe(feed,{childList:true});
     if(expanded.has(scope))show(true);
   });
 }

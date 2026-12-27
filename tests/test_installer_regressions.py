@@ -133,6 +133,14 @@ class InstallerRegressions(unittest.TestCase):
             self.assertEqual(set(saved["mcpServers"]), {name, "extra"})
             self.assertEqual(saved["mcpServers"]["extra"], unrelated)
             entry = saved["mcpServers"][name]
+            self.assertEqual(set(entry["tools"]), {
+                "open_codex_monitor", "continue_monitor_dispatch", "get_dispatch_status",
+                "set_monitor_executor", "reply_to_monitor_question", "steer_monitor_dispatch",
+                "cancel_monitor_dispatch", "notify_conversation",
+                "list_codex_models", "list_dsh_models", "list_dsh_workspaces", "manage_dsh_workspace",
+                "list_codex_sessions", "list_dsh_sessions", "read_dsh_session", "respond_to_dsh_delegation",
+            })
+            self.assertTrue(all(c == {"eager": True} for c in entry["tools"].values()))
             self.assertEqual(entry["env"], original["env"])
             self.assertEqual(entry["timeout"], 82)
             self.assertEqual(entry["args"], original["args"])
@@ -144,6 +152,17 @@ class InstallerRegressions(unittest.TestCase):
             config.write_text(json.dumps(preview))
             install.install(self.args)
             self.assertEqual(json.loads(config.read_bytes()), saved)
+
+    def test_native_tools_respect_explicit_loading_and_background_preferences(self):
+        entry = {"tools": {"open_codex_monitor": {"eager": False},
+                           "get_dispatch_status": {"background": "off"},
+                           "some_other_tool": {"eager": False}}}
+        install.configure_direct_tools(entry)
+        install.configure_direct_tools(entry)
+        self.assertEqual(entry["tools"]["open_codex_monitor"], {"eager": False})
+        self.assertEqual(entry["tools"]["get_dispatch_status"], {"background": "off", "eager": True})
+        self.assertEqual(entry["tools"]["some_other_tool"], {"eager": False})
+        self.assertNotIn("approve_dsh_action", entry["tools"])
 
     def test_dispatch_policy_survives_reinstall_without_editing_personal_rules(self):
         info = {"python": {"path": sys.executable}, "standalone_skill_conflict": False}

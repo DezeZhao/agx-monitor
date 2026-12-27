@@ -1027,6 +1027,7 @@ def plan_working_directory(job, resume_directory=None, *, busy_worktrees=(), par
     cwd = physical_path(job["cwd"]) if job["cwd"] else None
     native = None
     if (("parent_dispatch_id" in job.keys() and job["parent_dispatch_id"]) or
+            ("preserve_workdir" in job.keys() and job["preserve_workdir"]) or
             ("verified_resume" in job.keys() and job["verified_resume"] and job["executor"] == "codex")):
         # Parent continuations inherit the mode and the already selected physical workspace.
         # Running the checkout selector again could move DSH to a different native session.

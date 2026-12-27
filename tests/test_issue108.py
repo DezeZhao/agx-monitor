@@ -96,9 +96,77 @@ class ParallelWrites(unittest.TestCase):
                 plan = ws.WorkspacePlan.from_record(json.loads(job["trace"])["workspace_plan"])
                 self.assertEqual(routing.claim_job_resources(db, job, plan), plan)
         self.assertEqual(self.send("auto", "dsh", "auto")["workspace"]["actual"], "worktree")
+        # A worktree is still reserving its source while a snapshot is made.
         routing.save_workspace_mode("other", "in-place")
         with self.assertRaises(routing.ResourceConflictError):
             self.send("foreign", "dsh", None, chat="other")
+
+    def test_cross_chat_permanent_in_place_matrix_and_worker_recheck(self):
+        sub = self.repo / "nested"
+        sub.mkdir()
+        for owner in ("room", "other"):
+            routing.save_workspace_mode(owner, "in-place")
+        for i in range(10):
+            owner = "room" if i < 5 else "other"
+            folder = sub if i % 2 else self.repo
+            receipt = self.send(f'job-{i}', "dsh" if i%3 else "codex", None, chat=owner, cwd=folder)
+            self.assertEqual(receipt["workspace"]["actual"], "in-place")
+            self.assertEqual(len(receipt["workspace"]["shared_with"]), i)
+        routing.save_workspace_mode("other", "auto")
+        with routing.connection(True) as db:
+            for i in range(10):
+                did = f'job-{i}'
+                job = db.execute("SELECT * FROM jobs WHERE id=?", (did,)).fetchone()
+                plan = ws.WorkspacePlan.from_record(json.loads(job["trace"])["workspace_plan"])
+                self.assertEqual(routing.claim_job_resources(db, job, plan),plan)
+                active = routing.workspace_details(db,did)["active"]
+                self.assertEqual(len(active),9)
+                self.assertTrue(all(r["shared"] for r in active))
+                self.assertEqual({r["conversation_id"] for r in active},{"room","other"})
+                self.assertEqual({r["directory"] for r in active},{str(sub),str(self.repo)})
+        self.stop("job-6")
+        tree = self.send("auto", "codex", None, chat="new")["workspace"]
+        self.assertEqual((tree["actual"],tree["committed_only"]),("worktree",True))
+        with routing.connection() as db:
+            self.assertEqual(len(routing.workspace_details(db,"job-0")["active"]),8)
+
+    def test_cross_chat_does_not_join_auto_or_one_off(self):
+        routing.save_workspace_mode("other","in-place")
+        for name, request in (("auto","auto"),("once","in-place")):
+            self.send(name,"dsh",request)
+            with self.assertRaises(routing.ResourceConflictError):
+                self.send("blocked-"+name,"codex",None,chat="other")
+            self.assertIsNone(self.job("blocked-"+name))
+            self.stop(name)
+
+    def test_foreign_dsh_preserves_checkout_not_consent(self):
+        import dsh_native
+        sid = 'session-foreign'
+        for owner in ("room","third"):
+            routing.save_workspace_mode(owner,"in-place")
+        self.send("created","dsh",None)
+        def finish(did):
+            job = self.job(did)
+            dispatch_worker.save(job, dict(json.loads(job["trace"]), prompt_received=True,
+                workdir=str(self.repo),session_id=sid), "completed")
+        finish("created")
+        self.send("busy","codex",None,chat="third")
+        info = dict(session_id=sid,cwd=str(self.root),workdir=str(self.repo))
+        with patch.object(dsh_native,'query',return_value=info):
+            kept=routing.continue_dispatch('other','created','kept','reply',ownership='keep')
+            self.assertEqual((kept["recipient"],kept["workspace"]["shared_with"]),("room",["busy"]))
+            finish("kept")
+            for mode in ("auto","worktree"):
+                routing.save_workspace_mode("other",mode)
+                with self.assertRaises(routing.ResourceConflictError):
+                    routing.prepare("other","blocked-"+mode,"new","",resume=sid,ownership="switch")
+                self.assertIsNone(self.job("blocked-"+mode))
+            routing.save_workspace_mode("other","in-place")
+            taken = routing.prepare("other","taken","new","",resume=sid,ownership="switch")
+            self.assertEqual((taken["recipient"],taken["workspace"]["shared_with"]),("other",["busy"]))
+            self.assertEqual(self.plan("taken").directory,self.repo)
+            with self.assertRaises(routing.ResourceConflictError):
+                routing.prepare("room","duplicate","again","",resume=sid)
 
     def test_parallel_continuation_keeps_the_writer_and_checks_its_session(self):
         routing.save_workspace_mode('room','in-place')
