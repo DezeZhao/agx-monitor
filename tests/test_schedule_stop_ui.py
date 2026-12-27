@@ -50,7 +50,7 @@ async function run(){
       check(!q('#schedule-stop-hint').hidden&&q('#schedule-stop-hint').textContent===hint,'menu hint '+key);
     };
     sent.length=0;frame.style.width=width+'px';frame.style.height='650px';state.language=language;
-    t.dsh_external_running=true;t.dsh_schedule_token='round-A-'+key;
+    t.dsh_external_running=true;t.dsh_schedule_token=crypto.randomUUID();
     state.focus_dispatch_id='first';
     await new Promise(resolve=>{frame.onload=resolve;frame.src='panel.html?round='+key});
     await until(()=>stop()&&doc().documentElement.lang===language,'initial state '+key);
@@ -62,7 +62,7 @@ async function run(){
     check(drawer.textContent.includes(hint),'inline hint '+key);
     openMenu();visible(menu(),'menu button '+key);menu().click();
     check(menu().textContent===confirm&&!sent.length,'confirmation '+key);
-    t.dsh_schedule_token='round-B-'+key;push();
+    t.dsh_schedule_token=crypto.randomUUID();push();
     await until(()=>stop()?.dataset.run===t.dsh_schedule_token,'new round '+key);
     check(!stop().closest('details').open&&!old.isConnected&&menu().disabled,'stale confirmation '+key);
     old.click();menu().click();await wait(30);
@@ -78,7 +78,7 @@ async function run(){
     await until(()=>q('#conversation-menu').hidden,'menu acknowledgement '+key);
     if(q('#task-picker').open)q('#mt-heading').click();
     openMenu();check(menu().disabled&&stop().disabled,'accepted run retried '+key);closeMenu();
-    t.dsh_schedule_token='round-C-'+key;push();
+    t.dsh_schedule_token=crypto.randomUUID();push();
     await until(()=>stop()?.dataset.run===t.dsh_schedule_token&&!stop().disabled,'current token '+key);
     stop().closest('details').querySelector('summary').click();visible(stop(),'confirmed detail '+key);
     stop().click();stop().click();await until(()=>sent.length===2,'inline stop '+key);
@@ -87,7 +87,7 @@ async function run(){
     await until(()=>q('[data-stop-job="worker"]')&&!stop(),'other selection '+key);
     reply(sent[1].id,{error:'stale C'});await wait(50);
     check(!q('#chat-feed').textContent.includes('stale C')&&!q('[data-stop-job="worker"]').disabled,'stale reply '+key);
-    state.focus_dispatch_id='first';t.dsh_schedule_token='round-D-'+key;push();
+    state.focus_dispatch_id='first';t.dsh_schedule_token=crypto.randomUUID();push();
     await until(()=>stop()?.dataset.run===t.dsh_schedule_token,'return '+key);
     check(!stop().disabled&&stop().textContent===confirm&&!stop().closest('details').open,'no old error '+key);
     delete t.dsh_schedule_token;push();
@@ -101,9 +101,9 @@ run().then(()=>document.body.dataset.result='passed',e=>document.body.dataset.re
 
     def test_standalone_browser_posts_only_the_existing_stop_fields(self):
         setup = r"""<script>
-const writes=[];
+const writes=[], scheduledRun=crypto.randomUUID();
 const turn={turn_id:'scheduled',dispatch_id:'scheduled',conversation_id:'chat',executor:'dsh',prompt:'Monitor',
-  status:'completed',dsh_external_running:true,dsh_schedule_token:'opaque-round',cancel_token:'old-worker',
+  status:'completed',dsh_external_running:true,dsh_schedule_token:scheduledRun,cancel_token:crypto.randomUUID(),
   events:[],files:[],final_message:'Finished',started_ms:Date.now()-10000};
 const snapshot={conversation_id:'chat',history_version:3,sessions:[{session_id:'native',dispatch_ids:['scheduled'],
   conversation_id:'chat',executor:'dsh',status:'running',turns:[turn],cwd:'/repo',project:'Project'}]};
@@ -120,7 +120,7 @@ window.fetch=async (path,options={})=>{
   button.closest('details').open=true;button.click();button.click();
   await new Promise(resolve=>setTimeout(resolve,100));
   const sent=writes[0],args=sent?.body;
-  if(writes.length!==1||sent.action!=='stop'||sent.method!=='POST'||args.run_token!=='opaque-round'||
+  if(writes.length!==1||sent.action!=='stop'||sent.method!=='POST'||args.run_token!==scheduledRun||
     args.dispatch_id!=='scheduled'||args.conversation_id!=='chat'||!args.all_history||Object.keys(args).length!==4)
     throw Error(JSON.stringify(writes));
   document.body.dataset.result='passed';
