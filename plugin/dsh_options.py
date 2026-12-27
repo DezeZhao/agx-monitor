@@ -58,8 +58,7 @@ def groups():
         data = json.loads((dsh_groups.home() / "storages/workspace.json").read_bytes())
         return [
             dict(id=k, title=str(v.get("title") or Path(v["path"]).name), path=v["path"])
-            for k, v in data["tables"]["workspaces"].items()
-            if isinstance(v, dict) and isinstance(v.get("path"), str)
+            for k, v in dsh_groups.workspace_records(data)
         ]
     except (ValueError, OSError, KeyError, TypeError, AttributeError):
         return []

@@ -1,6 +1,7 @@
 """Route one DSH request. Once sent, never replay on a different transport."""
 
 from functools import lru_cache
+import hashlib
 import hmac
 import json
 import os
@@ -21,8 +22,8 @@ PROJECT_PROTOCOL = 7
 FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
-def connect(descriptor):
-    sock = socket.create_connection(("127.0.0.1", descriptor["port"]), timeout=3)
+def connect(descriptor, *, timeout=3):
+    sock = socket.create_connection(("127.0.0.1", descriptor["port"]), timeout=timeout)
     try:
         nonce = uuid.uuid4().hex
         sock.sendall((nonce + "\n").encode())
@@ -81,12 +82,49 @@ def desktop_rows(body, timeout=None):
 
 @lru_cache(maxsize=16)
 def supports_sdk(command, home, stamp):
+    """Share a successful capability check across the workers in a cold burst."""
+    import dispatch_log
+    import dsh_groups
     import routing
     from dispatch_worker import dsh_command
 
     env = routing.codex_environment()
+    args = dsh_command(ROOT, env)
+    folder = routing.database().parent
+    if not folder.is_dir():
+        return _check_sdk(args, env)
+    # A Windows npm shim can stay unchanged when Node or the JS entry changes.
+    files = []
+    for arg in [command, *args]:
+        path = Path(arg)
+        if path.is_absolute() and path.is_file():
+            stat = path.stat()
+            files.append((str(path.resolve()), stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns))
+    key = hashlib.sha256(json.dumps([home, stamp, files, [str(a) for a in args]]).encode()).hexdigest()
+    marker = folder / ".monitor-dsh-sdk-check"
+    lock = marker.with_suffix(".lock")
+    if lock.is_symlink() or lock.resolve() != lock or marker.is_symlink() or marker.resolve() != marker:
+        return _check_sdk(args, env)
+    with dispatch_log.locked(lock, timeout=40):
+        try:
+            info = marker.stat()
+            if (info.st_size == 64 and 0 <= time.time()-info.st_mtime < 60
+                    and (os.name == "nt" or not info.st_mode & 0o077)
+                    and marker.read_bytes() == key.encode()):
+                return True
+        except OSError:
+            pass
+        supported = _check_sdk(args, env)
+        if supported:
+            try:
+                dsh_groups.atomic_write(marker, key.encode())
+            except OSError:
+                pass  # A cache write cannot invalidate the launcher's own response.
+        return supported
+
+
+def _check_sdk(args, env):
     try:
-        args = dsh_command(ROOT, env)
         # Custom wrappers may treat all arguments other than --version as prompts.
         # Probe profiles only on native DSH launchers with a recognized version.
         info = subprocess.run(
@@ -95,7 +133,7 @@ def supports_sdk(command, home, stamp):
             env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            timeout=5,
+            timeout=10,
             creationflags=FLAGS,
         )
         if info.returncode or not re.fullmatch(rb"\d+\.\d+\.\d+(?:[-+][\w.-]+)?", info.stdout.strip()):
@@ -106,13 +144,13 @@ def supports_sdk(command, home, stamp):
             env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
-            timeout=10,
+            timeout=20,
             creationflags=FLAGS,
         )
         return (
             p.returncode == 0 and b"agent-preset-registry" in p.stdout and b"sdk-jsonrpc-server" in p.stdout
         )
-    except (OSError, ValueError, subprocess.TimeoutExpired):
+    except ValueError:
         return False
 
 
@@ -125,7 +163,7 @@ def available():
         return False
     try:
         return supports_sdk(path, str(dsh_groups.home()), Path(path).stat().st_mtime_ns)
-    except OSError:
+    except (OSError, ValueError, subprocess.TimeoutExpired):
         return False
 
 
@@ -214,7 +252,13 @@ def prepare(job, trace, private, env, *, action="run"):
                 # A multi-root chat may have opted all of its folders into
                 # the same workspace. Never pick a repository arbitrarily.
                 choices = [dsh_options.project_choice(db, p) for p in projects]
-                destinations = {Path(w["path"]).resolve(): w["id"] for w in dsh_options.groups()} if projects else {}
+                destinations = {}
+                if projects:
+                    for workspace in dsh_options.groups():
+                        directory = Path(workspace["path"]).resolve()
+                        # A shared primary directory is ambiguous unless the
+                        # project preference names an explicit workspace ID.
+                        destinations[directory] = None if directory in destinations else workspace["id"]
                 targets = {c.get("target") or (destinations.get(p) if c.get("group") == "project" else None)
                            for c, p in zip(choices, projects)}
                 if len(targets) == 1 and None not in targets:

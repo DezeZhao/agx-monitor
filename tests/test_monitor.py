@@ -822,7 +822,7 @@ class MonitorTests(unittest.TestCase):
                 server = load('monitor_server', ROOT/'plugin/server.py')
                 implementation = (sys.modules['mcp.server.fastmcp'].FastMCP if sdk == 'fastmcp'
                                   else sys.modules[sdk].MCPServer)
-                self.assertIs(type(server.mcp), implementation)
+                self.assertIs(type(server.mcp).__base__, implementation)
                 self.assertEqual(server.mcp.name, 'antigravity-codex-monitor')
                 self.assertIn('conversation_id', server.mcp.instructions)
                 title, description, meta = server.mcp.tools['open_codex_monitor']
@@ -1479,6 +1479,7 @@ if sys.argv[1] != 'child':
             config = json.loads((target/'mcp_config.json').read_text(encoding='utf-8'))
             self.assertEqual(config['mcpServers'], {'monitor': {
                 'command':sys.executable, 'args':['${PLUGIN_ROOT}/server.py'],
+                'tools': {name: {'eager': True} for name in installer.DIRECT_TOOLS},
             }})
             self.assertEqual((target/'LICENSE').read_bytes(), (ROOT/'LICENSE').read_bytes())
             config['mcpServers']['monitor'].update(env={'EXAMPLE_SETTING':'v'}, args=['${PLUGIN_ROOT}/server.py', '--enable-http'])
@@ -1633,6 +1634,7 @@ for line in sys.stdin:
             installer.install(args)
             probe.assert_called_once_with(previous)
             check_reader.assert_called_once_with(previous)
+        config['mcpServers']['monitor']['tools'] = {name: {'eager': True} for name in installer.DIRECT_TOOLS}
         self.assertEqual(json.loads((target/'mcp_config.json').read_bytes()), config)
         self.assertEqual((target/'workspace-names.json').read_bytes(), policy)
 
@@ -1664,7 +1666,7 @@ for line in sys.stdin:
 
     def test_static_and_shell_syntax(self):
         manifest = json.loads((ROOT/'plugin/plugin.json').read_text(encoding='utf-8'))
-        self.assertEqual(manifest['version'],'2.8.12')
+        self.assertEqual(manifest['version'],'2.8.13')
         ps = (ROOT/'plugin/scripts/run-codex.ps1').read_text(encoding='utf-8')
         sh = (ROOT/'plugin/scripts/run-codex.sh').read_bytes().decode('utf-8')
         self.assertNotIn('\r', sh)
@@ -1957,7 +1959,8 @@ const source = fs.readFileSync('app.ts', 'utf8');
 const start = source.indexOf('function esc(');
 const end = source.indexOf('function applyIncoming(');
 const historyView = source.slice(source.indexOf('const nativeHistory ='),source.indexOf('async function readNativePage('));
-const ownerView = source.slice(source.indexOf('function ownerLabel('),source.indexOf('function wireOwnerFields('));
+const ownerView = source.slice(source.indexOf('function ownerLabel('),source.indexOf('function wireOwnerFields(')) +
+  source.slice(source.indexOf('function displayOwner('),source.indexOf('function panelConversation('));
 const { code } = transformSync(source.slice(start, end)+historyView+ownerView, { loader: 'ts' });
 const languageModule = require('esbuild').buildSync({entryPoints:['language.ts'], bundle:true,
   format:'iife', globalName:'languageModule', write:false}).outputFiles[0].text;
@@ -1968,7 +1971,7 @@ const context = {
   bindChildren() {},
   window: {matchMedia: () => ({matches:true})},
   document: { getElementById: (id) => id === 'chat-feed' ? feed : null, querySelectorAll: () => [] },
-  app: null, refreshConversationMenu: undefined, stopFeedback: new Map(), expandedKeys: new Set(), userToggledTraces: new Map(), earlierEvents: new Map(),
+  app: null, browseOwner: "", allHistory: false, hostConversation: "", refreshConversationMenu: undefined, stopFeedback: new Map(), expandedKeys: new Set(), userToggledTraces: new Map(), earlierEvents: new Map(),
   GEMINI_SVG: '', OPENAI_SVG: '', DSH_SVG: '', autoFollow: false, searchQuery: '', selectedSid: null,
   pinnedTarget: null, runningAtPinRelease: null,
 };

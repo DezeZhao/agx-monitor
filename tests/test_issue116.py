@@ -237,6 +237,18 @@ for(const id of ['manual','delegated']){
                          answers=['允许本次操作'],expected_question_revision=1,delegation_nonce='a'*32))
         self.assertIsNone(self.ask('intent',questions=[dict(id='q',intent='permission',question='?')]))
 
+    def test_packed_native_answer_is_bound_to_the_original_grant(self):
+        self.grant()
+        self.ask()
+        args=self.event()
+        payload=dict(Arguments=json.dumps(args), toolSummary="Answer")
+        self.assertEqual(self.bind(payload, owner="other", wrapped=False), "deny")
+        self.assertEqual(self.bind(payload, wrapped=False), "allow")
+        with self.assertRaises(ValueError):
+            self.submit(dict(args, answers=["Red"]))
+        receipt=self.submit(args)
+        self.assertEqual(self.submit(args), receipt)
+
     def test_revoke_after_hook_and_user_takeover(self):
         g=self.grant()
         self.ask()

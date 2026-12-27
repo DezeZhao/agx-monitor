@@ -17,7 +17,7 @@ const reminder={id:'due',source:{kind:'schedule'},content:[{type:'text',
   text:'[SCHEDULE REMINDER BATCH]\nreminders_json: '+JSON.stringify([
     {schedule_id:'once',occurrence_at:slot,reminder_prompt:'fixture'}])}]};
 const user=id=>({id,source:{kind:'user',rpcId:id}});
-let tool;
+let tool, peer;
 const permission=process.argv[4]||'read-only';
 const services={
   schedule:{
@@ -26,8 +26,14 @@ const services={
   },
   agents:{get:()=>undefined}, workingDirectory:{get:()=>dir},
   sandboxPolicy:{overrideOf:()=> permission},agentPresets:{presetForSession:()=> 'standard'},
-  tools:{get:name=>name.startsWith('schedule_') || (name==='notify_commander'?tool:undefined),
-    register(definition){assert.equal(tool,undefined);tool=definition;return ()=>{tool=undefined}}}
+  tools:{get:name=>name.startsWith('schedule_') || (name==='notify_commander'?tool:name==='notify_dispatch'?peer:undefined),
+    register(definition){
+      if(definition.name==='notify_dispatch'){
+        assert.equal(peer,undefined);peer=definition;return ()=>{peer=undefined}
+      }
+      assert.equal(definition.name,'notify_commander');
+      assert.equal(tool,undefined);tool=definition;return ()=>{tool=undefined}
+    }}
 };
 const ctx=agent.ctx={get:k=>services[k],on:(k,f)=>handlers[k]=f,effect:f=>disposers.push(f())};
 const expected=await identity(dir);
@@ -42,10 +48,15 @@ try{
     const incoming=[reminder];
     assert.equal((await start(incoming)).kind,'enter');
     assert.ok(tool);
+    const remind=()=>peer.execute({target_dispatch_id:'review',message:'timed reminder'},{agent,callId:'peer'});
+    assert.equal(JSON.parse(await remind()).state,'queued');
+    assert.equal(JSON.parse(await remind()).state,'queued');
+    assert.equal(db.prepare('SELECT count(*) AS n FROM dispatch_peer_outbox').get().n,1);
     assert.equal(await call('first',{message:'timed alert'}),'queued');
     assert.equal(await call('first',{message:'timed alert'}),'queued');
     finish();
     assert.match(await call('late',{message:'late'}),/turn_ended/);
+    assert.equal(JSON.parse(await remind()).state,'blocked');
     assert.equal((await start([user('normal')])).kind,'enter');
     assert.equal(tool,undefined);
     finish();
@@ -107,6 +118,7 @@ try{
     for(const header of [{origin:'subagent'},{origin:'side'},{isSeeded:true},{parentSession:'x'},{delegationDepth:1}]){
       handlers['agent/created']({agent:{ctx,session:{id:sid,header}}});
       assert.equal(tool,undefined);
+      assert.equal(peer,undefined);
     }
     const original=db.prepare("SELECT * FROM sessions WHERE sid=?").get(sid);
     db.prepare("UPDATE sessions SET host='sdk',generation='unrelated' WHERE sid=?").run(sid);

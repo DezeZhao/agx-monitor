@@ -1,6 +1,12 @@
 /* Child activity stays outside the parent's stream, questions and composer. */
 [data-children]{min-width:0;max-width:100%;font:13px/1.5 var(--sans);color:var(--ink)}
-[data-children]:has(.branch-pane:not([hidden])) ~ :is(.msg-row,.reply-drawer,.dsh-native){display:none}
+#branch-dock { flex:none; min-height:0; margin:0; padding:4px 12px; }
+#branch-dock [data-children] { display:flex; flex-direction:column-reverse; height:100%; }
+#branch-dock:has(.branch-pane:not([hidden])) { flex:1; }
+#chat-scroll:has(~ #branch-dock .branch-pane:not([hidden])) { display:none; }
+#branch-dock .branch-pane { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; padding-inline:3px; }
+#branch-dock .branch-tabs { flex:none; width:min(100%,320px); align-self:center; }
+.branch-open { font:12px/1.5 var(--sans); cursor:pointer; color:var(--ink-2); background:var(--surface-warm); border:none; padding:6px 12px; border-radius:10px; }
 .branch-tabs,.branch-compose>div{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 [data-children] button,.branch-compose select{font:inherit;border:1px solid var(--border);border-radius:9px;padding:5px 11px;background:var(--surface);color:var(--ink);cursor:pointer}
 [data-children] button:disabled{opacity:.55;cursor:default}

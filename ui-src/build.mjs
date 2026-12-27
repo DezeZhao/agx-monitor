@@ -282,14 +282,10 @@ html, body {
   height: 100vh;
   overflow: hidden;
 }
-.compact-switcher { display: none; }
+.compact-switcher { display:block; flex:0 0 0; min-height:0; padding:0 12px; }
 @media (max-width: 780px) {
   .shell { grid-template-columns: 1fr; }
   .shell > .sidebar { display: none; }
-  .compact-switcher {
-    display: flex; align-items: center; gap: 8px;
-    padding: 8px 14px 4px; background: var(--canvas);
-  }
 }
 
 .task-picker { width: 100%; min-width: 0; position: relative; z-index: 3; }
@@ -1052,11 +1048,10 @@ ${dshLicense}
       </details>
     </div>
 
-    <div id="single-owner" hidden><strong></strong><span class="session-owner"></span></div>
+    <div id="single-owner" hidden><button type="button" id="single-heading" aria-controls="task-picker" aria-expanded="false"></button><span class="session-owner"></span></div>
     <section id="multi-task-deck" aria-labelledby="mt-heading" hidden>
-      <div class="mt-deck-head"><button type="button" id="mt-heading" aria-controls="multi-deck-list" aria-expanded="true">本对话任务</button><span id="multi-deck-summary"></span><span id="session-owner" class="session-owner" hidden></span>
+      <div class="mt-deck-head"><button type="button" id="mt-heading" aria-controls="task-picker" aria-expanded="false">本对话任务</button><span id="multi-deck-summary"></span><span id="session-owner" class="session-owner" hidden></span>
         <button id="mt-expand-btn" type="button" aria-controls="multi-deck-list" aria-expanded="false" hidden>展开全部</button>
-        <button id="mt-history-btn" type="button" aria-controls="task-picker" aria-expanded="false">历史${pickerChevron}</button>
       </div>
       <div id="multi-deck-list" class="mt-deck-list"></div>
       <div id="mt-divider" role="separator" aria-orientation="horizontal" aria-valuemin="56" tabindex="0" aria-label="调整任务列表高度" title="上下拖动调整高度，双击重置"></div>
@@ -1101,7 +1096,10 @@ ${dshLicense}
       <button type="button" role="menuitem" data-export-session aria-haspopup="dialog" hidden>${toolbarIcon('M10 2.5v10m-4-4 4 4 4-4M3 13v3.5h14V13')}导出完整子会话</button>
       <div role="separator" hidden></div>
       <button type="button" role="menuitem" id="menu-watch-task" hidden aria-haspopup="dialog">${toolbarIcon('M4.5 8a5.5 5.5 0 0 1 11 0c0 3.5.8 4.6 1.8 5.9H2.7C3.7 12.6 4.5 11.5 4.5 8ZM8 16a2.2 2.2 0 0 0 4 0')}<span></span></button>
+      <button type="button" role="menuitem" id="menu-task-info" aria-expanded="false" aria-controls="task-info"></button>
+      <pre id="task-info" hidden tabindex="0"></pre>
       <button type="button" role="menuitem" data-menu-stop disabled><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="4.5" y="4.5" width="11" height="11" rx="2"/></svg><span data-stop-label>中止本单</span></button>
+      <p id="schedule-stop-hint" class="schedule-stop-hint" hidden></p>
       <button type="button" role="menuitem" data-menu-delete>${trashIcon}永久删除此对话</button>
       <p data-stop-error role="alert" hidden></p>
     </div>
@@ -1311,6 +1309,7 @@ ${dshLicense}
     <div id="chat-scroll" class="chat-scroll">
       <div id="chat-feed" class="chat-feed"></div>
     </div>
+    <div id="branch-dock"></div>
     <div id="cli-footer" class="cli-footer" hidden>
       <button class="cli-badge" id="cli-badge" type="button" aria-haspopup="dialog">
         <span id="cli-version"></span><strong id="cli-new"></strong>

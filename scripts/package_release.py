@@ -30,6 +30,9 @@ CURRENT_FILES = (WATCH_FILES - RETIRED) | SESSION_FILES | {
 
 
 def runtime(version):
+    if version >= (2, 8, 13):
+        return runtime((2, 8, 12)) | {'plugin/terminal_events.py', 'plugin/dispatch_notices.py',
+                                      'plugin/scripts/dsh-dispatch.mjs', 'plugin/mcp_input.py'}
     if version >= (2, 8, 12):
         return CURRENT_FILES | {'plugin/dsh_answers.py', 'plugin/dsh_subagent_models.py'}
     if version >= (2, 8, 11):

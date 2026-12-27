@@ -5,12 +5,18 @@ import {join, resolve} from 'node:path';
 import {createHash, randomBytes} from 'node:crypto';
 import {setTimeout as delay} from 'node:timers/promises';
 import {notifier} from './dsh-alerts.mjs';
+import {schedulePeer} from './dsh-dispatch.mjs';
 import {schedules} from './dsh-schedules.mjs';
 import {home, validate, activate, releaseIdleSdk, binding, identity} from './dsh-session.mjs';
 
 const services = new WeakMap();
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const uid = () => randomBytes(16).toString('hex');
+// A native turn may combine reminders from several plans. Bind the control
+// to every admitted occurrence, including its delivery ID and scheduler.
+export function scheduleStopKey(instance,slots) {
+  return hash([instance,slots.map(row=>hash(row)).sort()]);
+}
 const ranks = ['read-only','workspace-write','danger-full-access'];
 const names = ['schedule_create','schedule_list','schedule_view','schedule_edit'];
 const decline = message => ({isError:true,error:{message},content:[{type:'text',text:message}]});
@@ -62,6 +68,7 @@ export function installAutomation(ctx, role, instance=uid(), startupHooks) {
   const file=join(home,'automation.sqlite'), schedule=ctx.get('schedule');
   let db, closed=false, database;
   const attached=new WeakMap(), live=new Map(), mounted=new Map();
+  const peerTools=new Map();
   const idleSince=new WeakMap(), independentAgents=new Set();
   const one=(sql,...values)=>db.prepare(sql).get(...values);
   const many=(sql,...values)=>db.prepare(sql).all(...values);
@@ -145,6 +152,15 @@ export function installAutomation(ctx, role, instance=uid(), startupHooks) {
     const scheduled=run ? run.slots.length>0 : current?.mode==='off' &&
       one("SELECT 1 FROM plans WHERE sid=? AND host=? AND status!='deleted'",sid,role);
     const permission=s && access(db,s);
+    if(s && !paused() && !retired(s) && !peerTools.has(agent)){
+      peerTools.set(agent,schedulePeer(agent,()=>live.get(agent.session),r=>{
+        const current=session(sid);
+        if(!current||current.owner!==r.owner||paused()||retired(current))return false;
+        const [task,slot,sessionID,message]=r.slots[0];
+        return !!one("SELECT 1 FROM runs WHERE plan=? AND slot=? AND sid=? AND message=? AND instance=? AND state='running'",
+            task,slot,sessionID,message,instance);
+      },db));
+    }
     const should=s && !paused() && !retired(s) && !h.isSeeded && !h.parentSession &&
       !['subagent','side','rewind'].includes(h.origin) && !(h.delegationDepth>0) &&
       (current?.mode!=='off' || scheduled) && !permission.denied &&
@@ -162,6 +178,8 @@ export function installAutomation(ctx, role, instance=uid(), startupHooks) {
   }
   ctx.on('agent/created',({agent})=>{mount(agent)});
   ctx.on('agent/disposed',({agent})=>{
+    peerTools.get(agent)?.();
+    peerTools.delete(agent);
     independentAgents.delete(agent);
     mounted.get(agent)?.();
     mounted.delete(agent);
@@ -291,7 +309,27 @@ export function installAutomation(ctx, role, instance=uid(), startupHooks) {
       return committing?'outcome_unknown':'storage_unavailable';
     }
   }
-  const api={isolateGoal(agent){
+  function stopScheduleTurn(req){
+    const s=session(req.sid);
+    const agent=ctx.get('agents').get(req.sid);
+    const run=agent && live.get(agent.session);
+    if(!s || s.owner!==req.owner || req.instance!==instance || !manager.primary(s) || retired(s) ||
+       !run?.valid || !run.autonomous || run.owner!==s.owner || !run.slots.length ||
+       attached.has(agent) || goals.has(agent) || agent.status==='idle' ||
+       scheduleStopKey(instance,run.slots)!==req.key ||
+       !run.slots.every(([plan,slot,sid,msg])=>sid===s.sid && one(
+         "SELECT 1 FROM runs WHERE plan=? AND slot=? AND sid=? AND message=? AND instance=? AND state='running'",
+         plan,slot,sid,msg,instance)))throw Error('Scheduled turn changed');
+    // Do not await between identifying the active turn and issuing cancel.
+    // DSH keeps messages already queued for the next turn.
+    if(!run.stopping){
+      run.stopping=true;
+      try { agent.cancel({kind:'user'},{keepInbox:true}); }
+      catch(e){run.stopping=false;throw e}
+    }
+    return {requested:true};
+  }
+  const api={stopScheduleTurn,isolateGoal(agent){
     if(goals.has(agent) || attached.has(agent) || live.has(agent.session))throw Error('Session busy');
     mounted.get(agent)?.();
     mounted.delete(agent);
@@ -462,12 +500,17 @@ export function installAutomation(ctx, role, instance=uid(), startupHooks) {
         reason,Date.now(),id,slot,instance);
   };
   ctx.on('session/event',(s,e)=>{
+    if(e.type==='user/message' && e.data.source?.kind==='user' && live.has(s))
+      live.get(s).autonomous=false;
     if(e.type==='user/message' && e.data.source?.rpcId && open()){
       const pending=attached.get(ctx.get('agents')?.get?.(s.id));
       if(pending?.accept && pending.request===e.data.source.rpcId)pending.accept(e.seq);
       write("UPDATE dispatch_requests SET state='accepted',updated=? WHERE sid=? AND request=?",Date.now(),s.id,e.data.source.rpcId);
     }
-    if(e.type==='turn/end')finish(s,e.data.reason?.kind==='completed'?'completed':'failed');
+    if(e.type==='turn/end'){
+      const reason=e.data.reason?.kind;
+      finish(s,reason==='completed'?'completed':['aborted','canceled','cancelled'].includes(reason)?'aborted':'failed');
+    }
   });
   async function independent(sid){
     if(!open()||paused()||!schedule.getDomain)return false;
@@ -550,6 +593,7 @@ export function installAutomation(ctx, role, instance=uid(), startupHooks) {
       const visible=names.every(n=>tools.get(n,a)||list.some(t=>t.name===n));
       const form=visible?(tools.get('run_code',a)?'program':'native'):'unavailable';
       if(live.has(a.session))finish(a.session,'uncertain');
+      run.autonomous=run.slots.length>0 && !user.length;
       live.set(a.session,run);
       run.disabled=own && current.mode==='off' && !run.slots.length ? 'turn_disabled' :
         (current && user.length && !own) || (!own && user.some(m=>m.source.rpcId &&
@@ -693,6 +737,7 @@ export function installAutomation(ctx, role, instance=uid(), startupHooks) {
     clearInterval(timer);
     for(const s of live.keys())finish(s,'uncertain');
     for(const release of mounted.values())release();
+    for(const release of peerTools.values())release();
     manager.dispose();
     closed=true;
     services.delete(ctx);

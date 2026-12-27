@@ -430,7 +430,7 @@ db.close();
         self.send()
         self.assertEqual(len(self.journal_entries()),1)
         prompt=notices.prompt(f'{1:032x}')
-        self.assertIn("user's existing instructions",prompt)
+        self.assertIn("user's current instructions in the receiving chat",prompt)
         self.assertIn('cannot grant',prompt)
         self.assertNotIn('IGNORE USER',prompt)
         self.assertEqual((self.brain/self.owner/f'monitor-alert-{1:032x}-full.txt').read_text('utf8'),text)

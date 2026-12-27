@@ -1,7 +1,7 @@
 import { convertSchedule } from '../dsh-upgrade.mjs';
 import { scheduleCapable } from '../dsh-alerts.mjs';
 import { installAutomation } from '../dsh-automation.mjs';
-import { control } from '../dsh-management.mjs';
+import { canMoveHistory, control } from '../dsh-management.mjs';
 import { catalog } from '../dsh-catalog.mjs';
 import { watchSessions } from './sync.mjs';
 import { createServer } from 'node:net';
@@ -71,6 +71,7 @@ export async function startBridge(ctx, role='desktop', run=runNative) {
         req.action === 'convertSchedule' ? convertSchedule(ctx,role,automation,req).then(data=>send({type:'result',data})) :
         req.action === 'sessionWriter' ? Promise.resolve().then(()=>send({type:'result',data:{
           attached:!!ctx.get('agents').get(req.sid),instance}})) :
+        req.action === 'stopScheduleTurn' ? Promise.resolve().then(()=>send({type:'result',data:automation.stopScheduleTurn(req)})) :
         req.action === 'schedulePeer' ? automation.peer(req).then(data=>send({type:'result',data})) :
         req.action === 'automationReview' ? automation.review(req).then(data=>send({type:'result',data})) :
         req.action === 'automationEdit' ? automation.edit(req) : req.action === 'models'
@@ -96,10 +97,15 @@ export async function startBridge(ctx, role='desktop', run=runNative) {
   const caps = await capabilities(ctx);
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
   const provider = ctx.get('sessionPersistence');
-  const nativeMove = typeof provider?.locate === 'function' &&
-    typeof provider?.acquireWriteLease === 'function' &&
-    typeof ctx.get('workspaceRegistry')?.indexHeader === 'function';
+  const nativeMove = canMoveHistory(provider, ctx.get('workspaceRegistry'));
   const info = { ...caps, sessionSync:2, sessionOwnership:1, goalReports:1, role, instance, automation:2, monitorAlerts:2, monitorSchedule:scheduleCapable(ctx)?1:0, nativeMove, port: server.address().port, key: key.toString('hex') };
+  info.scheduleStop = 1;
+  // The process registered by the SDK may be a child of a CLI shim. The
+  // startup id only correlates launches; callers must still authenticate.
+  if (role === 'sdk') {
+    info.pid = process.pid;
+    if (/^[0-9a-f]{32}$/.test(process.env.AGCM_SDK_START || '')) info.startId = process.env.AGCM_SDK_START;
+  }
   // Report the generation that actually started, even if a later installer
   // has already replaced the files on disk.
   const revision = basename(dirname(dirname(fileURLToPath(import.meta.url))));

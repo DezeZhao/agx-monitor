@@ -27,6 +27,19 @@ DEFAULT_TARGET = Path.home() / '.gemini/config/plugins/antigravity-codex-monitor
 APP_URI = 'ui://antigravity-codex-monitor/app.html'
 PLUGIN_NAME = 'antigravity-codex-monitor'
 
+# Antigravity can reject string Arguments before PreToolUse runs. Register the
+# conversation-bound tools directly so the model supplies their native fields.
+from plugin.mcp_input import MODEL_TOOLS as DIRECT_TOOLS
+
+
+def configure_direct_tools(monitor):
+    tools = monitor.setdefault('tools', {})
+    if isinstance(tools, dict):
+        for name in DIRECT_TOOLS:
+            options = tools.setdefault(name, {})
+            if isinstance(options, dict):
+                options.setdefault('eager', True)
+
 
 def run_checked(args):
     return subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True, encoding='utf-8',
@@ -437,6 +450,7 @@ def install_locked(args, target, config=None, *, protected=()):
     if app_install:
         launch_args = [arg for arg in launch_args if not arg.startswith('--monitor-connection=')]
     monitor.update(command=py['path'], args=launch_args)
+    configure_direct_tools(monitor)
     if getattr(args, 'followup_mode', None):
         monitor.setdefault('env', {})['ANTIGRAVITY_MONITOR_FOLLOWUP_MODE'] = args.followup_mode
     elif target.parent == DEFAULT_TARGET.resolve().parent and target.name == PLUGIN_NAME:
@@ -496,7 +510,10 @@ def install_locked(args, target, config=None, *, protected=()):
             for instructions in (staged/'rules/AGENTS.md', staged/'skills/monitor-dispatch/SKILL.md'):
                 with instructions.open('a', encoding='utf-8') as stream:
                     stream.write(f'\nFor this installation, call Monitor tools on MCP server `{owner}`. '
-                                 'Use this registered server when continuing a chat opened before an upgrade.\n')
+                                 'Use this registered server when continuing a chat opened before an upgrade. '
+                                 f'For example, call `mcp_{owner}_get_dispatch_status` directly when available, '
+                                 'with dispatch_id as a field. For an existing JSON payload, pass only '
+                                 'Arguments to the same native tool.\n')
         inventory = sorted(path.relative_to(staged).as_posix() for path in staged.rglob('*') if path.is_file())
         (staged / PACKAGE_FILES).write_text(json.dumps(inventory), encoding='utf-8')
         migration = notice or updates.read_notice(target)

@@ -2,7 +2,7 @@
 
 **简体中文** · [English](./README.en.md) · [🎮 在线交互试玩（免安装）](https://lyl101010.github.io/antigravity-codex-monitor/)
 
-[![Version](https://img.shields.io/badge/version-2.8.12-3D6470.svg)](https://github.com/Lyl101010/antigravity-codex-monitor/releases/latest)
+[![Version](https://img.shields.io/badge/version-2.8.13--dev-3D6470.svg)](CHANGELOG.md)
 [![GitHub stars](https://img.shields.io/github/stars/Lyl101010/antigravity-codex-monitor?style=flat-square)](https://github.com/Lyl101010/antigravity-codex-monitor/stargazers)
 [![Antigravity](https://img.shields.io/badge/Antigravity-2.x%20MCP%20App-C96442.svg)](#快速安装新用户)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-4B5563.svg)](#快速安装新用户)
@@ -29,6 +29,14 @@
 > 💡 **还没装也想先点着玩？** 直接点开浏览器 [在线交互面板（浅色 Codex）](https://lyl101010.github.io/antigravity-codex-monitor/) / [深色 DSH 视角](https://lyl101010.github.io/antigravity-codex-monitor/?theme=dark)，或克隆仓库后用浏览器打开 `plugin/ui/app.html?demo=1`。
 
 ---
+
+## v2.8.13 开发版（未发布）
+
+点面板顶部标题即可切换本对话任务和全部历史。历史按项目、管理对话和任务分组。打开时先读列表，选中后加载详情。子代理入口固定在底部，完成后可查看只读记录。
+
+两个聊天都保存「始终原地」后，可以在同一 Git 目录并行写不同文件。互相提醒时，给监视任务指定目标派单 ID 和提醒条件即可。Codex 和 DSH 都能使用 `notify_dispatch`。普通提醒只发一跳，纯提醒续接成功时静默。严重异常请另行约定汇报对象。权限、审批和接管仍由原有流程控制。
+
+同一聊天忙碌期间积压的终态回执会在空闲后合并送达。单笔结果仍可查，已确认的错误和主动中止留档，问题与审批单独处理。首次并发派单会共用 DSH SDK 启动过程。
 
 ## v2.8.12 有哪些变化？
 
@@ -103,7 +111,7 @@
 
 - **多单并发与 Git 隔离工作树护航**<br>
   - **始终 Worktree** 是安装和升级后的默认选择。首次创建隔离副本时，会带上所选目录内未提交的增删改与已初始化的子模块。新仓库首次提交前需要 Git 2.42 或更高版本。
-  - **始终原地** 直接修改项目文件。同一对话的新任务会沿用这个设置。已有任务在原地写入时，Monitor 会提醒你，并允许新任务并行写入。先结束的原地写任务也可在原目录续派，无需等其他会话结束。请让各任务分别修改不同的文件。展开目录可核对已有写入者、冲突和实际路径。Monitor 不合并同一文件上的改动。
+  - **始终原地** 直接修改项目文件。跨聊天共享时，双方都须保存该选项或沿用已保存的全局原地设置。单次原地选择只对该单生效。已有任务在原地写入时，Monitor 会提醒你，并允许新任务并行写入。先结束的原地写任务也可在原目录续派，无需等其他会话结束。请让各任务分别修改不同的文件。展开目录可核对已有写入者、冲突和实际路径。Monitor 不合并同一文件上的改动。
   - **智能决定** 空闲时原地写，有占用时使用独立工作树。Codex 与 DSH 的新写任务均可单独指定模式，省略时沿用聊天设置。从固定工作树改为原地需确认。源目录正在写入时，新工作树只读已提交版本。需要未提交内容时请等原地写入结束。
   - 永久删除最后一条相关历史时，Monitor 会尝试清理并行派单额外创建的独立工作树。固定工作树、仍有任务或计划使用的目录，以及有改动、新文件（包括 Git 忽略的文件）或本地提交的工作树都会保留。
   - 清理前，Monitor 会核对当前配置下的 Codex 会话（含已归档会话）和 DSH 原生会话，包括在 Monitor 之外开启的会话。只要会话记录指向工作树或其子目录，或者历史记录无法核实、检查超时或中途发生变化，就保留该工作树。
@@ -134,7 +142,7 @@
 
 在面板「更多操作」中选择「续接原生会话」，也可以用 `list_dsh_sessions` 或 `list_codex_sessions` 查找项目内的主会话。`read_dsh_session` 可分页读取 DSH 消息，`get_dispatch_status` 单独返回最新桌面消息。给 `open_codex_monitor` 传入 `resume_session_id` 时请省略 `cwd` 或使用原目录。首次绑定无需弹窗，原有目录检查和操作审批继续生效。送达状态不明时先核对原生记录。
 
-同项目内可反复续接其他对话的会话。项目未绑定文件夹时，新聊天也能直接续接，Monitor 会核对双方的项目 ID 和原生会话的实际工作目录。独立浏览器面板的「发起对话」也能选择同项目中尚未派过单的聊天。标题行显示归属和发起聊天的标题与短 ID，悬停可核对完整 ID。跨对话发送时，在面板里选择切换到当前对话或保留原归属。`open_codex_monitor` 和 `continue_monitor_dispatch` 的 `ownership` 默认是 `switch`，本次回执和后续通知交给发起对话。传 `keep` 则仍交给原对话。已产生的回执和排队的通知保留原收件人。接管方新增授权不会取消旧提醒，原授权撤销时停止投递。
+已由 Monitor 管理的 DSH 会话可以跨项目明确续接，须核对原生 ID 与实际目录。首次导入、Codex 与项目内会话列表仍按原范围检查。项目未绑定文件夹时，新聊天也能直接续接，Monitor 会核对双方的项目 ID 和原生会话的实际工作目录。独立浏览器面板的「发起对话」也能选择同项目中尚未派过单的聊天。标题行显示归属和发起聊天的标题与短 ID，悬停可核对完整 ID。跨对话发送时，在面板里选择切换到当前对话或保留原归属。`open_codex_monitor` 和 `continue_monitor_dispatch` 的 `ownership` 默认是 `switch`，本次回执和后续通知交给发起对话。传 `keep` 则仍交给原对话。已产生的回执和排队的通知保留原收件人。接管方新增授权不会取消旧提醒，原授权撤销时停止投递。
 
 普通 DSH 续派撞上定时回合时，Monitor 在同一会话最多等待 30 秒。到期仍忙会提示未提交。提交后的结果不明时请核实历史，不要直接重发。
 
@@ -254,7 +262,7 @@ Monitor 使用内置的 `monitor-dispatch` 技能。安装器会保留独立的 
 
 ### 方式二：手动命令行安装
 
-手动安装只需下载 [Releases](https://github.com/Lyl101010/antigravity-codex-monitor/releases/latest) 中的 **`antigravity-codex-monitor-v2.8.12.zip`**，解压后进入包含 `install.py` 的目录。`monitor-update.json` 供面板在 GitHub 暂时限制更新查询时读取版本和安装包信息，无需手动下载。
+手动安装只需下载 [Releases](https://github.com/Lyl101010/antigravity-codex-monitor/releases/latest) 中的 **`antigravity-codex-monitor-v<版本号>.zip`**，解压后进入包含 `install.py` 的目录。`monitor-update.json` 供面板在 GitHub 暂时限制更新查询时读取版本和安装包信息，无需手动下载。
 
 也可以用 Git 获取源码。已解压安装包的用户跳过这一步。
 
@@ -326,6 +334,16 @@ python install.py verify
 
 ## 进阶玩法与常用配置
 
+### 排查 MCP 参数错误
+
+从 v2.8.13 起，安装器默认直接注册模型可用的 16 个工具，保留用户设置的 `eager` 选项。升级后请重载 Monitor。优先直接调用原生工具。旧入口 `call_mcp_tool` 的 `Arguments` 应为 JSON 对象，空参数请用 `{}`。
+
+已有整段 JSON 时，可以直接交给对应的原生工具。例如，调用原生 `get_dispatch_status` 时，`{"dispatch_id":"review-1"}`、`{"Arguments":{"dispatch_id":"review-1"}}` 和 `{"Arguments":"{\"dispatch_id\":\"review-1\"}"}` 均可。使用 `Arguments` 时，把全部业务字段放在里面，勿混用两种写法。插件在本次调用中还原参数并按原工具校验，保留聊天绑定与授权检查，不再读取失败记录提示模型补发。
+
+Antigravity CLI 1.6.4 的内置 `call_mcp_tool` 会在插件钩子运行之前拒绝字符串，报 `/Arguments: got string, want object`。如需传字符串，请在首次调用时就使用原生工具。若此前手动关闭了某工具的预加载，请将该工具的 `eager` 设为 `true` 并重载。投递结果不明时先核对原派单 ID。
+
+MCP 服务收到异常编码时，会在已有的 `CODEX_HOME` 目录下尝试追加 `monitor-mcp-input.jsonl`，默认目录为 `~/.codex`。日志记录时间、入口、已知工具名、异常字段的类型和处理结果，不写入聊天 ID、提示词或参数值。达到 256 KiB 后停止追加。若报错发生在宿主将请求送达服务之前，请同时记录宿主版本、时间和错误提示。
+
 ### 可选：深度自定义全局派单规则
 想改变 Monitor 何时派单，先看[个人派单规则](#个人派单规则)。如果还需要跨项目的工作流程，例如让本机 Codex 写代码、远程 GPU 服务器跑训练，可将 [`examples/codex-delegation-rule.md`](./examples/codex-delegation-rule.md) 复制到 `~/.gemini/config/rules/`，按自己的分工修改。
 
@@ -383,6 +401,8 @@ DSH 可调用 `notify_commander({"message":"训练完成"})`。默认唤醒原�
 回复发件人时，把 `related` 设为原消息在 `notices` 中的 `id`。同一批里的两项审查即使都回复「通过」，也会分别保留。重复回复同一条消息仍按正文或 `dedupe_key` 去重。新消息省略 `related`。
 
 定时任务用自然语言说明时区、时间和停止条件。明确参数错误可按返回原因修正。结果不明时先查原生计划，在「会话与计划」核对未确认记录。桌面端和常驻 SDK 使用各自的原生库，原宿主退出后由可用端接续 `this_session`。独立目标 `new_once` 复用一个新会话，`new` 每次另建会话，两者均留在创建宿主。静默唤醒的回答也显示在原派单中。升级后重载 Monitor、事件服务和 DSH 桌面桥接。核实旧巡检已经停止，再在面板确认转换。SDK 需要 DSH 登录、原生 Schedule 和 Node SQLite。
+
+原派单结束后，DSH 在同一会话定时唤醒时，可以在任务详情或三点菜单选择「中止当前轮次」并确认。后续计划照常执行，原派单的状态和回执保持不变。若本轮同时处理用户输入，或面板无法核实正在执行的轮次，该入口会隐藏。若确认时已换到下一轮，请刷新后重新核对。
 
 需要无人值守时，打开「⋯ → DSH 管理 → 审批」，勾选「代答 DSH 普通提问」，选择范围、次数和有效期后确认。代答默认关闭。先在原聊天里和反重力约定如何选择。事件跟进时，反重力可代答普通表单和回合结束时识别到的选择题。你可以抢先回复或接管。聊天忙时，问题会先排队。反重力确认收到问题后才开始计时。送达后 60 秒未答复、授权失效或改用定时跟进时，由你回答。每份代答与同一授权下的文件操作共用次数。只勾选代答无需选择目录，也不会授予文件、命令或联网权限。
 

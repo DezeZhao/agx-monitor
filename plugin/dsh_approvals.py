@@ -586,9 +586,22 @@ def tool_arguments(call):
             return None
         args = args.get("Arguments")
         if isinstance(args,str):
-            args = json.loads(args)
+            from mcp_input import decode_object
+            try:
+                args = decode_object(args)
+            except (ValueError, RecursionError):
+                return None
     elif name not in (TOOL,'mcp_codex_monitor_'+TOOL,'mcp_antigravity_codex_monitor_'+TOOL,'mcp_antigravity-codex-monitor_monitor_'+TOOL):
         return None
+    else:
+        if isinstance(args.get("toolSummary"), str):
+            args = {k: v for k, v in args.items() if k != "toolSummary"}
+        if "Arguments" in args:
+            from mcp_input import unpack_native
+            try:
+                return unpack_native(args)
+            except (ValueError, RecursionError):
+                return None
     if isinstance(args,dict):
         return {key: json.loads(v) if isinstance(v,str) and v.startswith('"') else v for key,v in args.items()}
 

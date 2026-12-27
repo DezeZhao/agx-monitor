@@ -2,7 +2,7 @@
 
 [简体中文](./README.md) · **English** · [🎮 Live Interactive Demo (No Install)](https://lyl101010.github.io/antigravity-codex-monitor/?lang=en)
 
-[![Version](https://img.shields.io/badge/version-2.8.12-3D6470.svg)](https://github.com/Lyl101010/antigravity-codex-monitor/releases/latest)
+[![Version](https://img.shields.io/badge/version-2.8.13--dev-3D6470.svg)](CHANGELOG.md)
 [![GitHub stars](https://img.shields.io/github/stars/Lyl101010/antigravity-codex-monitor?style=flat-square)](https://github.com/Lyl101010/antigravity-codex-monitor/stargazers)
 [![Antigravity](https://img.shields.io/badge/Antigravity-2.x%20MCP%20App-C96442.svg)](#quick-install-new-users)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-4B5563.svg)](#quick-install-new-users)
@@ -29,6 +29,14 @@ During a task, the panel reads local state about every 0.8 seconds. When idle, i
 > 💡 **Want to click around first?** Try the zero-install [Live Interactive Demo (Light Codex)](https://lyl101010.github.io/antigravity-codex-monitor/?lang=en) / [Dark DSH Theme](https://lyl101010.github.io/antigravity-codex-monitor/?theme=dark&lang=en), or open `plugin/ui/app.html?demo=1&lang=en` locally in any browser.
 
 ---
+
+## v2.8.13 development preview (unreleased)
+
+Open the panel title to switch between this chat and all history. History groups tasks by project and managing chat. Select a task to load its details. The subagent control stays at the bottom, with read-only records after completion.
+
+Two chats with saved In-place settings can edit separate files in the same Git checkout. Give a monitoring task an exact target dispatch ID and a condition for sending a reminder. Both Codex and DSH can call `notify_dispatch`. Reminders travel one hop. Successful reminder-only continuations stay quiet. Specify a separate recipient for serious incidents. Existing permissions, approvals and ownership checks still apply.
+
+Terminal receipts that accumulate while a chat is busy arrive together when it becomes idle. Each result remains available. Confirmed failures and intentional cancellations stay in history. Questions and approvals arrive separately. Concurrent DSH tasks share one SDK startup.
 
 ## What’s new in v2.8.12?
 
@@ -103,7 +111,7 @@ Switching to DeepSeek Harness shifts the panel into its signature blue palette w
 
 - **Parallel Dispatches & Isolated Git Worktrees**<br>
   - **Worktree** remains the default after installing or upgrading. A new worktree carries over uncommitted changes, deletions, new files and initialized submodules in the selected scope. Repositories without a first commit require Git 2.42 or later.
-  - **In-place** writes directly in your project. New tasks in the same chat inherit this setting. Monitor warns you about active writers and lets the tasks run in parallel. You can resume a finished in-place writer in its original directory while other sessions are still working. Assign separate files to each task. Check the active writers and physical paths in workspace details. Monitor does not merge concurrent changes to one file.
+  - **In-place** writes directly in your project. Sharing across chats requires both chats to save In-place or inherit the saved global In-place default. A one-off choice applies only to that task. Monitor warns you about active writers and lets the tasks run in parallel. You can resume a finished in-place writer in its original directory while other sessions are still working. Assign separate files to each task. Check the active writers and physical paths in workspace details. Monitor does not merge concurrent changes to one file.
   - **Auto** writes in place when idle and uses a separate worktree when busy. Both executors can override the chat setting for a new write. Switching a fixed worktree choice to in-place requires confirmation. During an in-place write, new worktrees start from committed files. Wait if you need local edits.
   - When you permanently delete the last linked conversation, Monitor tries to remove the extra worktree created for a parallel dispatch. It keeps fixed worktrees, those still used by tasks or schedules, and those with edits, new files (including Git-ignored files) or local commits.
   - Before cleanup, Monitor checks Codex threads (including archived threads) and native DSH sessions in the current profiles, including sessions started outside Monitor. It keeps the worktree if a session references it or a subdirectory, if the history cannot be verified, or if the check times out or detects a change.
@@ -134,7 +142,7 @@ When a session resumes in Monitor or DSH Desktop, the plugin repairs missing or 
 
 Choose **Resume a native session** in the panel menu, or use `list_dsh_sessions` or `list_codex_sessions` to find root sessions in this project. Use `read_dsh_session` to page through DSH messages. `get_dispatch_status` reports the latest desktop turn separately. Pass `resume_session_id` to `open_codex_monitor` with the original `cwd` or omit the directory. Initial binding needs no confirmation. Directory checks and action approvals still apply. Check native history before retrying an unconfirmed delivery.
 
-Sessions can move between chats in the same project. In projects without a linked folder, a new chat can resume a session after Monitor verifies both chats’ project IDs and the native session’s working directory. The standalone browser panel also lets you select a chat in the same project that has never dispatched a task. The header shows the current owner. When replying across chats, choose whether to switch or keep ownership in the panel. On both `open_codex_monitor` and `continue_monitor_dispatch`, `ownership` defaults to `switch` for delivery of this receipt and future notifications to the sending chat. Use `keep` to continue on behalf of the current owner. Earlier receipts and queued notices retain their recipients. Granting access in the new chat leaves queued notices intact. Revoking the original permission stops their delivery.
+Explicitly selected, Monitor-bound DSH sessions can resume across projects after verification of the native ID and working directory. First imports, Codex and session discovery retain their existing project checks. In projects without a linked folder, a new chat can resume a session after Monitor verifies both chats’ project IDs and the native session’s working directory. The standalone browser panel also lets you select a chat in the same project that has never dispatched a task. The header shows the current owner. When replying across chats, choose whether to switch or keep ownership in the panel. On both `open_codex_monitor` and `continue_monitor_dispatch`, `ownership` defaults to `switch` for delivery of this receipt and future notifications to the sending chat. Use `keep` to continue on behalf of the current owner. Earlier receipts and queued notices retain their recipients. Granting access in the new chat leaves queued notices intact. Revoking the original permission stops their delivery.
 
 The panel shows chat titles with short IDs. Hover for full IDs. If a scheduled turn is active, a normal DSH continuation waits up to 30 seconds in the same session. A timeout reports that no input was submitted. Check history before retrying an uncertain submission.
 
@@ -254,7 +262,7 @@ Paste this prompt into Antigravity:
 
 ### Option 2: Install Monitor Manually
 
-For a manual install, download only **`antigravity-codex-monitor-v2.8.12.zip`** from [Releases](https://github.com/Lyl101010/antigravity-codex-monitor/releases/latest). Extract it and open the folder containing `install.py`. The panel reads `monitor-update.json` for version and ZIP information when GitHub temporarily limits update queries. You can skip that file.
+For a manual install, download only **`antigravity-codex-monitor-v<version>.zip`** from [Releases](https://github.com/Lyl101010/antigravity-codex-monitor/releases/latest). Extract it and open the folder containing `install.py`. The panel reads `monitor-update.json` for version and ZIP information when GitHub temporarily limits update queries. You can skip that file.
 
 If you prefer to use Git, clone the repository. Skip this step if you extracted the ZIP.
 
@@ -319,6 +327,16 @@ The dialog shows the Monitor and terminal versions separately. If an older Deskt
 
 ## Advanced Configuration & Troubleshooting
 
+### MCP parameter errors
+
+Starting with v2.8.13, installation registers the 16 model-visible tools up front by default and preserves explicit `eager` settings. Reload Monitor after upgrading. Prefer native tools. The legacy `call_mcp_tool` wrapper requires an object for `Arguments`, including `{}` for empty input.
+
+For a saved JSON payload, use the same native tool. For example, native `get_dispatch_status` accepts `{"dispatch_id":"review-1"}`, `{"Arguments":{"dispatch_id":"review-1"}}` or `{"Arguments":"{\"dispatch_id\":\"review-1\"}"}`. Put all fields inside `Arguments` when using it. Monitor decodes and validates the fields in that call, retaining the tool's permissions and conversation checks. It no longer reads failed calls to prompt a model retry.
+
+Antigravity CLI 1.6.4 rejects strings in its built-in `call_mcp_tool` with `/Arguments: got string, want object` before the plugin hook runs. Use the native tool from the start for JSON text. If you previously opted out of eager loading for that tool, set its `eager` option to `true` and reload. Verify the original dispatch ID when delivery is uncertain.
+
+When the server sees an encoding anomaly, it tries to append a record to `monitor-mcp-input.jsonl` in the existing `CODEX_HOME` directory, normally `~/.codex`. Records contain the time, processing stage, known tool name, field, input type and outcome. Chat IDs, prompts and argument values are omitted. Logging to the file stops at 256 KiB. If the host rejects a call before delivery, include the host version, time and error message in your report.
+
 ### Optional: Customizing Global Delegation Rules
 To change when Monitor delegates tasks, see [Personal dispatch rules](#personal-dispatch-rules). For a workflow that spans projects, such as writing code locally and running training on a remote GPU server, copy [`examples/codex-delegation-rule.md`](./examples/codex-delegation-rule.md) to `~/.gemini/config/rules/` and customize it.
 
@@ -376,6 +394,8 @@ In the reporting chat, you can specify the task, recipient and reporting conditi
 When replying to the sender, set `related` to the original item's `id` in `notices`. Two reviews in one batch can both receive “Approved” without losing either reply. Repeated replies to the same item are still grouped by text or `dedupe_key`. Omit `related` for a new message.
 
 Describe schedules in natural language with the timezone and stop conditions. Correct definite input errors using the returned reason. Check uncertain results under Sessions and schedules before retrying. Desktop and the resident SDK use separate stores. The surviving host can resume `this_session` after the owner exits. Independent targets stay on the creating host. Use `new_once` to reuse one new session and `new` for a fresh session each time. Silent scheduled turns remain visible in the original dispatch. Reload Monitor, the event sidecar and the desktop bridge after upgrading. Confirm conversion of legacy checks only after the old host stops them. The SDK requires DSH authentication, native schedules and Node SQLite.
+
+When a schedule wakes the same DSH session after the original dispatch ends, choose **Stop current run** in the task details or the three-dot menu and confirm. Future runs stay scheduled, and the original dispatch status and receipt stay intact. Monitor hides the action when the turn also includes user input or the active run cannot be verified. If the next run starts before you confirm, refresh and check the active run again.
 
 For unattended work, open **⋯ → DSH controls → Approvals**, select **Answer ordinary DSH questions**, choose the scope, limit and expiry, then confirm. This option is off by default. Agree on decision criteria with Antigravity in the original chat. In event mode it can answer forms and choices detected at the end of a turn. You can answer first or take over. Questions wait while the chat is busy. The 60-second reply window starts when Antigravity confirms delivery. Unanswered questions return to you when the window closes, delegation expires or you switch to timer mode. Each reply counts once toward the limit shared with any selected file actions. Delegating questions alone requires no folder and grants no file, command or network access.
 

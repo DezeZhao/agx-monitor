@@ -2,7 +2,37 @@
 
 [v2.8.12](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.12) | [v2.8.11](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.11) | [历史版本 / Earlier releases](https://github.com/Lyl101010/antigravity-codex-monitor/releases)
 
-## 简体中文
+## v2.8.13 开发版 / Unreleased
+
+[#120](https://github.com/Lyl101010/antigravity-codex-monitor/issues/120) 安装时默认直接注册模型可用的全部 16 个工具，包括 Codex 和 DSH 的模型查询。每轮会多加载这些工具的参数说明，保留用户已设置的加载方式。旧入口和 MCP 服务可以还原一层或两层 JSON 字符串包裹的参数对象。参数异常只记录类型和处理结果，不记录内容。仅限面板的操作保持原权限。
+
+原生工具现在可以直接接收整段 `Arguments` 对象或 JSON 文本，在同一次调用内还原并校验字段。桌面端附带的 `toolSummary` 文本只用于显示，不会传给执行器。移除根据失败日志提示模型重试的逻辑。Antigravity 内置的 `call_mcp_tool` 仍需传对象。
+
+适配 DSH 0.4.0 的工作区目录和会话归属规则，修复历史迁移、失败回滚和迁移后续接。保留对 DSH 0.3.0-rc.4 的兼容。
+
+已绑定的 DSH 会话允许从其他项目续接。`keep` 保留原收件人，`switch` 切换管理对话。两个聊天都保存「始终原地」才可共享原始 Git 目录，并发写入前请分开文件，同一文件上的修改可能冲突。
+
+[#121](https://github.com/Lyl101010/antigravity-codex-monitor/issues/121) 收件方按用户已约定的角色、任务和范围处理指令。重整派单指引。Codex 和 DSH 派单可以互发单向提醒。历史按项目、管理对话和任务分组，点标题打开，详情按需加载。底部可切换子代理并查看完成记录。
+
+[#122](https://github.com/Lyl101010/antigravity-codex-monitor/issues/122) 多进程共用 DSH SDK 启动锁，补充超时诊断与回收。普通终态合并通知，每单独立留档。已确认结果、主动中止按规则静默，问题与审批保留原通道。DSH 在原会话定时唤醒后，可从任务详情或三点菜单选择「中止当前轮次」。后续计划仍按原定时间执行，上一轮的确认不会中止下一轮。
+
+升级前先等活跃任务结束。升级后重载 Monitor，若 DSH 桥接提示版本过旧，再重载对应宿主。SDK 启动失败时按提示检查启动路径和进程。投递待核对时先查原生输入和回执，避免重复提交。回退前先暂停调度并核对待发提醒，旧版无法处理新版专用队列。
+
+**English** · All 16 model-visible tools, including both model catalogs, now register their schemas up front by default. This uses more context per turn and preserves explicit loading preferences. The hook and MCP server accept objects encoded as JSON strings once or twice. Input diagnostics omit parameter values. Panel-only permissions stay unchanged.
+
+Each native tool now accepts an entire `Arguments` object or JSON string and validates it in the same call. Desktop `toolSummary` text stays out of the task sent to the executor. Removed transcript-based retry prompts. Antigravity's built-in `call_mcp_tool` still requires an object.
+
+Updated workspace directory and session ownership handling for DSH 0.4.0. Fixed history migration, rollback and resuming migrated sessions. DSH 0.3.0-rc.4 remains supported.
+
+Verified DSH sessions can resume across projects with `keep` or `switch` ownership. Both chats must save In-place to share a checkout. Assign distinct files to avoid conflicting edits.
+
+Receiving chats follow the user's existing assignments. The dispatch guide groups options by intent. Codex and DSH workers can send one-way reminders. Open the title for history grouped by project, managing chat and task. Details load on demand and the subagent control stays at the bottom.
+
+Concurrent DSH workers share one SDK startup with timeout diagnostics and cleanup. Terminal notifications are grouped while individual receipts remain available. Questions and approvals remain separate. For DSH schedules in the original session, choose **Stop current run** in the task details or the three-dot menu. Future runs stay scheduled. A late confirmation cannot stop the next run.
+
+Finish running work before upgrading, then reload Monitor and any outdated DSH bridge. Check the launcher and process on startup failure. Verify uncertain deliveries in native history before retrying. Pause schedules and review outstanding reminders before rolling back. Older versions cannot process the new queue.
+
+## v2.8.12 · 简体中文
 
 ### 查看子代理进度，直接给它插话
 
@@ -44,7 +74,7 @@
 
 感谢 [@Henghada](https://github.com/Henghada) 提供并行派单、子代理、跨对话通信和 DSH 的实测案例，感谢 [@luo1999-alter](https://github.com/luo1999-alter) 提出保留个人规则和增加派单策略开关的建议。
 
-## English
+## v2.8.12 · English
 
 ### Follow each subagent and steer it directly
 

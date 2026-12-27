@@ -22,7 +22,7 @@ function toolDetail(data) {
   if (typeof args === 'string') {
     try { args = JSON.parse(args); } catch { return ''; }
   }
-  if (data.name === 'notify_commander') return '';
+  if (data.name === 'notify_commander' || data.name === 'notify_dispatch') return '';
   return preview(args?.command ?? args?.cmd ?? args?.file_path);
 }
 
