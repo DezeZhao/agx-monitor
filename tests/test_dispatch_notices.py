@@ -268,6 +268,13 @@ class PeerTests(unittest.TestCase):
         self.assertFalse(routing.claim_pending_steer("dst", "one"))
         self.assertFalse(self.recent("dst"))
 
+    def test_local_peer_starts_without_reverse_dns(self):
+        self.add("src")
+        with patch("socket.getfqdn", side_effect=OSError("resolver unavailable")) as lookup:
+            with peer.codex_peer(self.job("src")) as env:
+                self.assertGreater(int(env["AGCM_PEER_PORT"]), 0)
+                lookup.assert_not_called()
+
     def test_codex_worker_mcp_only_accepts_its_own_token(self):
         self.add("src")
         self.add("dst")

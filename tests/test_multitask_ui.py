@@ -461,7 +461,15 @@ async function run(){
   check(list.clientHeight<=36 && qa('.mt-card').filter(c=>c.offsetHeight).length===1,'compact list');
   expand.click();
   check(deck.classList.contains('is-deck-expanded') && expand.getAttribute('aria-expanded')==='true' &&
-    expand.textContent==='收起' && list.clientHeight>212,'expand');
+    expand.textContent==='收起','expand');
+  // The divider allocates a share of the available feed height. Font metrics
+  // and native scrollbars change that height between platforms.
+  await until(()=>list.clientHeight>=qa('.mt-card')[2].getBoundingClientRect().bottom-
+    qa('.mt-card')[0].getBoundingClientRect().top && list.scrollHeight>list.clientHeight,'three full task rows');
+  list.scrollTop=list.scrollHeight;
+  check(list.scrollTop>0 && list.lastElementChild.getBoundingClientRect().bottom<=
+    list.getBoundingClientRect().bottom+1,'last task reachable');
+  list.scrollTop=0;
   await refresh();
   check(deck.classList.contains('is-deck-expanded'),'expanded across polls');
   expand.click();

@@ -334,7 +334,9 @@ class TerminalEvents(unittest.TestCase):
         event = dict(hookEventName="PostToolUse", conversationId=self.owner,
                      artifactDirectoryPath=str(self.folder), result="Dispatch started")
         path = self.folder / hook.receipt_filename("first")
-        args = dict(dispatch_id="first", prompt="private", conversation_id=self.owner)
+        args = dict(dispatch_id="first", prompt="timer-prompt-must-not-appear", conversation_id=self.owner)
+        with routing.connection(True) as db:
+            db.execute("UPDATE jobs SET prompt=? WHERE id='first'", (args["prompt"],))
         name = "mcp_" + server + "_open_codex_monitor"
         event["toolCall"] = dict(name=name, args=dict(Arguments=json.dumps(args), toolSummary="start"))
         hook.deliver(dict(event, error="not submitted"))
@@ -345,7 +347,8 @@ class TerminalEvents(unittest.TestCase):
         hook.deliver(event)
         receipt = json.loads(path.read_bytes())
         self.assertEqual((receipt["dispatch_id"], receipt["status"]), ("first", "pending"))
-        self.assertNotIn("private", path.read_text(encoding="utf8"))
+        self.assertNotIn("prompt", receipt)
+        self.assertNotIn(args["prompt"], path.read_text(encoding="utf8"))
         self.assertFalse((self.folder / ".monitor-followup").exists())
         path.write_bytes(b'{"dispatch_id":"first","status":"completed"}')
         hook.deliver(event)

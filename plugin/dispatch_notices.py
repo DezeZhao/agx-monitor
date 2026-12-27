@@ -489,12 +489,20 @@ def codex_config(port):
 @contextmanager
 def codex_peer(job):
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from socketserver import TCPServer
 
     if "attempt_id" not in job.keys() or not job["attempt_id"]:
         yield {}
         return
     token = secrets.token_hex(32)
     stopped = threading.Event()
+
+    class LoopbackServer(ThreadingHTTPServer):
+        def server_bind(self):
+            # HTTPServer resolves the host name synchronously. The worker
+            # advertises only a numeric loopback URL, even when DNS is offline.
+            TCPServer.server_bind(self)
+            self.server_name, self.server_port = self.server_address[:2]
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -557,7 +565,7 @@ def codex_peer(job):
             self.wfile.write(raw)
 
     try:
-        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        server = LoopbackServer(("127.0.0.1", 0), Handler)
     except OSError:
         yield {}  # Peer reminders unavailable; ordinary dispatches can still run.
         return
