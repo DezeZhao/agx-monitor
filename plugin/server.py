@@ -293,11 +293,11 @@ def open_codex_monitor(
         bool | None, Field(description="DSH subagent permission for this dispatch. Null uses the saved setting.")
     ] = None,
     workspace_mode: Annotated[
-        str | None, Field(description="New Git writes: auto, in-place or worktree. Omit to inherit. Cross-chat sharing requires saved In-place on both sides. Assign distinct files. Fixed isolation requires local confirmation to write in place. Resumes keep the original directory.")
+        str | None, Field(description="New Git writes: auto, in-place or worktree. Omit to inherit. Cross-chat writing requires saved In-place on both sides. Assign distinct files. Fixed isolation requires local confirmation to write in place. Resumes keep the original directory.")
     ] = None,
     dsh_agent: Annotated[str | None, Field(description="Optional DSH Agent preset ID. On a bound idle Monitor session an explicit standard or ptc switches the preset. Omit to keep it.")] = None,
     dsh_permission: Annotated[str | None, Field(description="Explicitly authorized DSH permission preset for a new or resumed session, within mode limits.")] = None,
-    dsh_mode: Annotated[Literal["normal", "goal"] | None, Field(description="DSH only. Use goal for an explicitly requested /goal objective, normal for one turn, null for chat settings.")] = None,
+    dsh_mode: Annotated[Literal["normal", "goal"] | None, Field(description="DSH only. Use goal for an explicitly requested /goal objective, normal for one turn. Omit to inherit.")] = None,
     goal_rounds: Annotated[int | None, Field(description="Maximum automatic DSH goal rounds (1-1000).")] = None,
     receipt_policy: Annotated[Literal["normal","silent"] | None, Field(description="DSH only. Silent suppresses ordinary success only and needs the App event sidecar. Omit to inherit.")] = None,
     notify_mode: Annotated[Literal["off","session"] | None, Field(description=_NOTIFY_DESCRIPTION)] = None,

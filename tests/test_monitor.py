@@ -772,6 +772,7 @@ class MonitorTests(unittest.TestCase):
     def test_dispatch_receipt_after_panel_switch_and_replay(self):
         import dispatch_workspace
         server = self.load_server()
+        server.routing.save_workspace_mode('chat-a', 'auto')
         spec = dict(conversation_id='chat-a', prompt='Read the same file', cwd=str(self.path), mode='read-only')
         with patch.object(server.routing, 'executable', return_value='available'), \
              patch.object(dispatch_workspace, 'git_root', return_value=None), \

@@ -513,6 +513,55 @@ def recover_legacy_leases(db, job_id):
             WHERE status='running' AND id!=? AND {field}!='' AND executor IS NOT NULL""", (now_ms(), job_id))
 
 
+def _snapshot_barriers(db, job, plan, leases, *, reclaimed, original, access):
+    """Protect accepted snapshots independently of the directory sharing policy."""
+    import dispatch_workspace as workspace
+    conflicts, waits = [], []
+    path = plan.resource_path
+    for row in leases:
+        if reclaimed:
+            if (plan.target and not plan.committed_only and row["access_mode"] != "shared"
+                    and workspace.paths_overlap(plan.repo, row["path"])):
+                # A recovered or older writer must already be waiting for this exact attempt.
+                waiting = db.execute("SELECT json_extract(trace,'$.workspace_plan.wait_for') FROM jobs WHERE id=?",
+                                     (row["dispatch_id"],)).fetchone()
+                if not waiting or [job["id"], job["attempt_id"]] not in json.loads(waiting[0] or "[]"):
+                    conflicts.append(dict(row, reason="unverified_snapshot"))
+            continue
+        if (access == "shared" or not row["workspace_source"] or workspace.paths_overlap(path, row["path"])
+                or not workspace.paths_overlap(path, row["workspace_source"])):
+            continue
+        owner = db.execute("""SELECT r.attempt,r.ready,r.details FROM workspace_runs r JOIN jobs j
+            ON j.id=r.dispatch AND j.attempt_id IS r.attempt WHERE r.dispatch=?""",
+            (row["dispatch_id"],)).fetchone()
+        details = json.loads(owner["details"]) if owner else {}
+        # A reader can point directly at another chat's checkout. Its recorded
+        # source is lineage, not a pending copy, once preparation is complete.
+        if row["access_mode"] == "shared" and owner and (owner["ready"] or details.get("snapshot") == "none"):
+            continue
+        if row["conversation_id"] != job["conversation"] or not original:
+            conflicts.append(dict(row, reason="source_reserved"))
+        elif not owner:
+            conflicts.append(dict(row, reason="unverified_snapshot"))
+        elif not owner["ready"] and not details.get("committed_only"):
+            waits.append([row["dispatch_id"], owner["attempt"]])
+    return conflicts, waits
+
+
+def _directory_lock_required(job, access, selected, row, other, *, reclaimed):
+    """Only Auto and unknown launchers need the ordinary directory lock."""
+    # A worker may start after a later, explicitly admitted peer. A change
+    # to the chat preference must not invalidate either reservation.
+    fixed = ("in-place", "worktree")
+    # Reads inherit the chat setting even after a one-off In-place write.
+    # Joining that writer must not require a write override on the review.
+    if other and (selected in fixed or (reclaimed or access == "shared") and other.get("selected") in fixed):
+        return False
+    modes = (access, row["access_mode"])
+    return "exclusive" in modes or ("in-place-write" in modes
+           and (job["executor"] != "codex" or row["executor"] != "codex"))
+
+
 def claim_job_resources(db, job, plan=None, *, handing_off="", parallel_write=False):
     """Called under the job ledger's BEGIN IMMEDIATE, before any workspace mutation."""
     import dispatch_workspace as workspace
@@ -577,19 +626,20 @@ def claim_job_resources(db, job, plan=None, *, handing_off="", parallel_write=Fa
     # choice at reservation time so a setting change cannot revoke a live lease.
     cross_chat = bool(original and explicit and policy == "in-place" and access == "exclusive"
                       and job.get("workspace_mode") == "in-place")
+    selected = job.get("workspace_mode")
     if reclaimed:
         frozen = db.execute("""SELECT details FROM workspace_runs WHERE dispatch=? AND attempt IS ?""",
                             (job["id"],job["attempt_id"])).fetchone()
-        cross_chat = bool(frozen and json.loads(frozen[0]).get("cross_chat_in_place"))
+        admitted = json.loads(frozen[0]) if frozen else {}
+        cross_chat = bool(admitted.get("cross_chat_in_place"))
+        selected = admitted.get("selected")
     if cross_chat:
         source_identity = workspace._identity(source)
         if not initial:
             workspace.check_plan(plan)
-    conflicts, shared, waits, related = [], [], [], []
+    conflicts, waits = _snapshot_barriers(db, job, plan, leases, reclaimed=reclaimed, original=original, access=access)
+    shared, related = [], []
     for row in leases:
-        modes = (access, row["access_mode"])
-        exclusive = "exclusive" in modes or ("in-place-write" in modes
-                    and (job["executor"] != "codex" or row["executor"] != "codex"))
         overlap = workspace.paths_overlap(path, row["path"])
         same_chat = row["conversation_id"] == job["conversation"]
         same_source = row["workspace_source"] and workspace.paths_overlap(source, row["workspace_source"])
@@ -608,41 +658,23 @@ def claim_job_resources(db, job, plan=None, *, handing_off="", parallel_write=Fa
         if (same_chat and same_source) or cross_peer:
             related.append(dict(dispatch_id=row["dispatch_id"], executor=row["executor"],
                                 conversation_id=row["conversation_id"],directory=other.get("directory",row["path"])))
-        if (reclaimed and plan.target and not plan.committed_only and row["access_mode"] != "shared"
-                and workspace.paths_overlap(plan.repo, row["path"])):
-            # Older launchers or recovered workers may not understand the snapshot barrier.
-            # Never introduce their live edits into a previously accepted local snapshot.
-            waiting = db.execute("SELECT json_extract(trace,'$.workspace_plan.wait_for') FROM jobs WHERE id=?",
-                                 (row["dispatch_id"],)).fetchone()
-            if not waiting or [job["id"], job["attempt_id"]] not in json.loads(waiting[0] or "[]"):
-                conflicts.append(dict(row, reason="unverified_snapshot"))
-                continue
-        if not exclusive:
+        if not overlap:
             continue
-        if overlap:
-            # A new explicit writer may join an existing writer. The earlier owner
-            # still has to pass its own startup check, even when it used Auto.
-            if cross_peer or (same_chat and original and access == row["access_mode"] == "exclusive"
-                    and row["workspace_checkout"] == row["workspace_source"] == str(path)
-                    and prior and (explicit or reclaimed and other.get("explicit_in_place"))):
-                shared.append(row["dispatch_id"])
-                continue
+        # Sharing an original Git checkout for two writers still requires
+        # consent. Readers never count as writers in receipts or warnings.
+        if (original and access == row["access_mode"] == "exclusive" and row["workspace_source"]
+                and row["workspace_checkout"] == row["workspace_source"]):
+            allowed = cross_peer or (same_chat and prior and row["workspace_source"] == str(path)
+                                     and (explicit or reclaimed and other.get("explicit_in_place")))
+        else:
+            allowed = not _directory_lock_required(job, access, selected, row, other, reclaimed=reclaimed)
+        if not allowed:
             conflicts.append(dict(row, reason="overlapping_directory"))
-        elif (not reclaimed and access == "exclusive" and row["workspace_source"]
-                and workspace.paths_overlap(path, row["workspace_source"])):
-            if not same_chat or not original:
-                conflicts.append(dict(row, reason="source_reserved"))
-                continue
-            owner = db.execute("""SELECT r.attempt,r.ready,r.details FROM workspace_runs r JOIN jobs j
-                ON j.id=r.dispatch AND j.attempt_id IS r.attempt WHERE r.dispatch=?""",
-                (row["dispatch_id"],)).fetchone()
-            if not owner:
-                conflicts.append(dict(row, reason="unverified_snapshot"))
-            elif not owner["ready"] and not json.loads(owner["details"]).get("committed_only"):
-                waits.append([row["dispatch_id"], owner["attempt"]])
+        elif access != "shared" and row["access_mode"] != "shared" and (same_chat or cross_peer):
+            shared.append(row["dispatch_id"])
     if conflicts:
         for blocker in conflicts:
-            blocker.update(requested=job.get("requested_workspace_mode"), selected=job.get("workspace_mode"),
+            blocker.update(requested=job.get("requested_workspace_mode"), selected=selected,
                            requested_directory=str(plan.directory))
         raise ResourceConflictError(conflicts)
     if plan.repo or plan.temp_root:
@@ -671,7 +703,7 @@ def claim_job_resources(db, job, plan=None, *, handing_off="", parallel_write=Fa
     details = dict(requested=request, policy=policy, cross_chat_in_place=cross_chat,
                    source_identity=plan.source_identity, conversation_id=job["conversation"],
                    decision=("resume" if job["resume"] else "retry" if not initial else "request" if request else "chat"),
-                   selected=job.get("workspace_mode"), directory=str(plan.directory), source=str(source),
+                   selected=selected, directory=str(plan.directory), source=str(source),
                    actual=("read-only" if job["mode"] == "read-only" else "worktree" if source != path else "in-place"),
                    committed_only=plan.committed_only, revision=plan.revision, explicit_in_place=explicit,
                    snapshot=("existing" if plan.target and plan.root_identity else "commit" if plan.committed_only

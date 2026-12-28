@@ -17,7 +17,7 @@ CONFIG = "mcp_config.json"
 SERVER_SCRIPT = "${PLUGIN_ROOT}/server.py"
 # Antigravity Desktop 2.43.1, v2.8.15 declarations. Preview estimates, never a gate.
 _COSTS = {
-    OPEN: (2326, 7), CONTINUE: (1495, 9), "get_dispatch_status": (559, 7),
+    OPEN: (2252, 7), CONTINUE: (1438, 9), "get_dispatch_status": (559, 7),
     "set_monitor_executor": (390, 8), "reply_to_monitor_question": (791, 9),
     "steer_monitor_dispatch": (562, 8), "cancel_monitor_dispatch": (773, 9),
     "list_dsh_models": (264, 6), "list_codex_models": (257, 7),

@@ -12,6 +12,12 @@
 
 [#129](https://github.com/Lyl101010/antigravity-codex-monitor/issues/129) 卡片、侧栏与弹窗共享本对话页码和总数，选中页外任务时仍保留整页。历史和搜索单独计数。翻页复用按会话合并的摘要，选中时再加载详情。
 
+[#130](https://github.com/Lyl101010/antigravity-codex-monitor/issues/130) 派单和续接向宿主直接声明 9 处可选字符串枚举，沿用原有参数校验和默认值。更新预加载用量估算。
+
+[#131](https://github.com/Lyl101010/antigravity-codex-monitor/issues/131) 始终原地和始终 Worktree 支持 Codex 与 DSH 在同一目录并行读写，覆盖跨聊天和普通文件夹。智能决定继续按占用情况隔离新写单。同一原生会话、快照源目录和旧启动器的安全检查独立生效。
+
+Dispatch and continuation now publish nine optional string enums directly and retain server-side validation. In-place and Worktree allow parallel reads and writes across chats and executors, including in plain folders. Auto still isolates busy Git projects. Native sessions and worktree snapshots keep their existing protections.
+
 Running tasks now follow the start time of the latest round. A single click replaces the request preview with the full text. DSH labels reflect the stored receipt policy for each round. Chat cards, the sidebar and the picker share the same total and page. History and search counts stay independent. Paging reuses session summaries and fetches the selected log separately.
 
 Only submit and continue preload by default. The other 14 tools use object input on demand. Existing stock all-preloaded settings can be kept or restored. The panel and installer provide loading checks and recovery instructions. The hook accepts legacy text when delivered, and both routes validate fields before dispatch. A host can reject strings before invoking the hook.

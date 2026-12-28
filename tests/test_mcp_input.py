@@ -178,6 +178,48 @@ class HostFirstCallTests(unittest.TestCase):
         name = "mcp_" + (server or self.server) + "_" + tool
         return dict(conversationId=owner, toolCall=dict(name=name, args=args))
 
+    def test_eager_dispatch_enums_are_optional_strings_only_on_the_wire(self):
+        import asyncio
+        from copy import deepcopy
+        from jsonschema import Draft202012Validator
+        import server
+
+        fields = {"mode", "receipt_policy", "notify_mode", "ownership"}
+        cases = {
+            "open_codex_monitor": (fields | {"dsh_mode"}, {}),
+            "continue_monitor_dispatch": (fields, dict(parent_dispatch_id="p", reply="next")),
+        }
+        manager = server.mcp._tool_manager
+        originals = {name: deepcopy(manager.get_tool(name).parameters) for name in cases}
+        tools = asyncio.run(server.mcp.list_tools())
+        schemas = {t.name: t.model_dump(by_alias=True)["inputSchema"] for t in tools}
+        for name, (keys, base) in cases.items():
+            original = originals[name]
+            self.assertEqual(manager.get_tool(name).parameters, original)
+            host = Draft202012Validator(schemas[name])
+            host.validate(base)
+            for key, spec in original["properties"].items():
+                wire = schemas[name]["properties"][key]
+                if key not in keys:
+                    self.assertEqual(wire, spec)
+                    continue
+                with self.subTest(name=name, field=key):
+                    enum = next(item["enum"] for item in spec["anyOf"] if "enum" in item)
+                    self.assertEqual(wire, dict(type="string", enum=enum, title=spec["title"],
+                                               description=spec["description"]))
+                    for value in enum:
+                        host.validate({**base, key: value})
+                    legacy = {**base, key: None}
+                    self.assertEqual(inputs.validate_named(legacy, original), legacy)
+                    self.assertEqual(inputs.validated_fields({"Arguments": legacy}, original), legacy)
+                    for value in ("bad-value", 1, False):
+                        bad = {**base, key: value}
+                        self.assertFalse(host.is_valid(bad))
+                        with self.assertRaises(ValueError):
+                            inputs.validate_named(bad, original)
+                        with self.assertRaises(ValueError):
+                            inputs.validated_fields({"Arguments": bad}, original)
+
     def test_host_accepts_all_native_payloads_before_hook_and_sdk_sees_original_fields(self):
         import asyncio
         from jsonschema import Draft202012Validator

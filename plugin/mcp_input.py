@@ -39,6 +39,19 @@ def decode_object(value):
     raise ValueError("Expected a JSON object")
 
 
+def _native_property(field):
+    # Eager declarations can express an optional enum by omission. Keep the
+    # nullable version on the SDK tool for existing clients that send null.
+    options = field.get("anyOf", ())
+    if len(options) != 2 or {"type": "null"} not in options or field.get("default") is not None:
+        return field
+    for option in options:
+        if option.get("type") == "string" and "enum" in option:
+            result = {k: v for k, v in field.items() if k not in ("anyOf", "default")}
+            return {**option, **result}
+    return field
+
+
 def native_schema(schema):
     """Accept a saved payload on the *same* tool, before host type checking.
 
@@ -48,13 +61,15 @@ def native_schema(schema):
     result = dict(schema)
     # The desktop host can validate its own display label against the tool
     # schema before running PreToolUse, even when the SDK permits extra keys.
-    result["properties"] = dict(schema["properties"], toolSummary={
+    required = result.pop("required", [])
+    properties = {key: field if key in required else _native_property(field)
+                  for key, field in schema["properties"].items()}
+    result["properties"] = dict(properties, toolSummary={
         "type": "string", "description": "Host display label only. Omit from lazy calls.",
     }, Arguments={
         "description": "Native only. Object or JSON text alone. Never nest this key inside call_mcp_tool.Arguments.",
         "anyOf": [{"type": "object"}, {"type": "string"}],
     })
-    required = result.pop("required", [])
     if required:
         result["anyOf"] = [{"required": required}, {"required": ["Arguments"]}]
     return result
