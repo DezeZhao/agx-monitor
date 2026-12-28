@@ -1,8 +1,26 @@
 # 更新日志 / Changelog
 
-[v2.8.12](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.12) | [v2.8.11](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.11) | [历史版本 / Earlier releases](https://github.com/Lyl101010/antigravity-codex-monitor/releases)
+[v2.8.14](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.14) | [v2.8.13](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.13) | [v2.8.12](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.12) | [v2.8.11](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.11) | [历史版本 / Earlier releases](https://github.com/Lyl101010/antigravity-codex-monitor/releases)
 
-## v2.8.13 开发版 / Unreleased
+## v2.8.14
+
+[#124](https://github.com/Lyl101010/antigravity-codex-monitor/issues/124) 中止 DSH 派单时按执行编号核对父回合与子代理，等待收尾期间保留写入占用。首单结束后，原聊天可以单停本轮、暂停指定计划或一起执行。普通续接最多等待 120 秒，保留无法确认来源的输入。监听器退出或停止推进后会尝试恢复，慢发送不再让其他空闲聊天排队等待同一条发送命令。
+
+独立浏览器面板新增「定时管理」。从任务菜单或顶部菜单进入，按所属对话查看和修改计划。暂停计划、中止当前轮及组合操作分别显示作用范围。更改计划时仍需在本机确认。
+
+[#125](https://github.com/Lyl101010/antigravity-codex-monitor/issues/125) 在「新对话默认配置」中新增「Codex 派单成功后自动标为已读」，默认关闭。仅对支持此功能的 `app-server` 新派单和续派生效。已有未读消息、手动未读标记和其他窗口的新结果都会保留。
+
+DSH cancellation tracks the parent and its subagents by attempt, keeping the writer lease until the stop is confirmed. The original chat can stop a single scheduled turn, pause selected schedules or do both after the first dispatch finishes. Continuations wait up to 120 seconds and preserve unknown input. The receipt service supervises its listener and sends to different chats in parallel.
+
+The standalone browser panel now offers **Schedules** from each task menu and the toolbar. Schedule changes stay scoped to the owning chat and require local confirmation. You can pause a schedule, stop a run, or do both when a single schedule owns the run.
+
+[#125](https://github.com/Lyl101010/antigravity-codex-monitor/issues/125) adds **Mark successful Codex tasks as read** to **New chat defaults**. This opt-in setting works for new tasks and follow-ups on supported `app-server` versions. Earlier unread messages, manual unread marks and newer results from other windows stay unread.
+
+升级后重载 Monitor 和 DSH 桌面桥。常驻 SDK 请在空闲时重启。手动安装只需插件 ZIP。GitHub 暂时限制更新查询时，面板可从 `monitor-update.json` 读取版本和 ZIP 信息。
+
+After upgrading, reload Monitor and the DSH desktop bridge. Restart the resident SDK when idle. Manual installation only needs the plugin ZIP. The panel can read version and ZIP information from `monitor-update.json` when GitHub temporarily limits update queries.
+
+## v2.8.13
 
 [#120](https://github.com/Lyl101010/antigravity-codex-monitor/issues/120) 安装时默认直接注册模型可用的全部 16 个工具，包括 Codex 和 DSH 的模型查询。每轮会多加载这些工具的参数说明，保留用户已设置的加载方式。旧入口和 MCP 服务可以还原一层或两层 JSON 字符串包裹的参数对象。参数异常只记录类型和处理结果，不记录内容。仅限面板的操作保持原权限。
 

@@ -148,6 +148,7 @@ def installed_version(root):
 
 
 _RUNTIME_2813 = ["dispatch_notices.py", "terminal_events.py", "scripts/dsh-dispatch.mjs", "mcp_input.py"]
+_RUNTIME_2814 = ["scripts/dsh-schedule-control.mjs", "scripts/dsh-stop.mjs"]
 RUNTIME_FILES = """
 _yaml/__init__.py _yaml/composer.py _yaml/error.py _yaml/events.py _yaml/nodes.py _yaml/parser.py
 _yaml/reader.py _yaml/resolver.py _yaml/scanner.py _yaml/tokens.py cli_updates.py codex_app_server.py
@@ -165,7 +166,7 @@ scripts/monitor-view/bridge.mjs scripts/monitor-view/client.js scripts/monitor-v
 scripts/monitor-view/remote.mjs scripts/monitor-view/sync.mjs scripts/run-codex.ps1 scripts/run-codex.sh
 scripts/supervise_codex.py server.py session_export.py sidecars/followup/sidecar.json state_payload.py
 ui/app.html updates.py windows_job.py workspace_names.py
-""".split() + _RUNTIME_2813
+""".split() + _RUNTIME_2813 + _RUNTIME_2814
 
 
 def missing_runtime(root):
@@ -174,11 +175,12 @@ def missing_runtime(root):
     for folder in ("_yaml", "scripts", "scripts/monitor-view", "sidecars", "sidecars/followup", "ui"):
         if (root / folder).is_symlink():
             return folder
-    # A still-loaded candidate may observe a complete v2.8.12 rollback.
-    # Report the version change as a reload, not a damaged installation.
-    rolled_back = installed_version(root) == "2.8.12"
+    # A loaded candidate can observe a complete older runtime after rollback.
+    version = installed_version(root)
     for rel in RUNTIME_FILES:
-        if rolled_back and rel in _RUNTIME_2813:
+        if version in ("2.8.12", "2.8.13") and rel in _RUNTIME_2814:
+            continue
+        if version == "2.8.12" and rel in _RUNTIME_2813:
             continue
         path = root / rel
         if not path.is_file() or path.is_symlink() or path.stat().st_size == 0:
@@ -416,6 +418,10 @@ def running_dispatches(db, log, *, include_legacy=True):
             trace = json.loads(raw)
             if not isinstance(trace, dict) or not isinstance(updated, (int, float)):
                 raise ValueError("Invalid running Monitor task")
+            if trace.get("dsh_host") and trace.get("sending_prompt"):
+                # The client can die before the bridge settles its subagents.
+                # Only the reaper can release a bridged writer after verification.
+                return True
             pid = trace.get("worker") or trace.get("launch_pid")
             if pid is not None and (type(pid) is not int or not 0 < pid <= 0x7fffffff):
                 raise ValueError("Invalid Monitor worker ID")

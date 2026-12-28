@@ -1971,9 +1971,15 @@ def stop_dispatch(dispatch_id, run_token="", scope="", *, reason=""):
             reason_sql = ",cancel_reason=coalesce(?,cancel_reason)" if version >= 15 else ""
             params = (note, dispatch_id, job["conversation"], run_token) if version >= 15 else (dispatch_id, job["conversation"], run_token)
             changed = db.execute(f"""UPDATE jobs SET cancel_requested=1{reason_sql}
-                WHERE id=? AND conversation=? AND attempt_id=? AND status='running'""",
+                WHERE id=? AND conversation=? AND attempt_id=? AND status='running' AND cancel_requested=0""",
                 params).rowcount
             if not changed:
+                # Panel and MCP can race on the same attempt. The worker also
+                # observes this durable bit if the first caller loses its reply.
+                if db.execute("""SELECT 1 FROM jobs WHERE id=? AND conversation=? AND attempt_id=?
+                                  AND status='running' AND cancel_requested=1""",
+                              (dispatch_id,job["conversation"],run_token)).fetchone():
+                    return {"requested": True}
                 raise ValueError(localize("这笔任务已结束或已重新启动"))
             routing.record_stop_request(db, dispatch_id, "panel")
             control = db.execute("SELECT json_extract(trace,'$.dsh_control.run_token') FROM jobs WHERE id=?",
@@ -1997,9 +2003,16 @@ def stop_dispatch(dispatch_id, run_token="", scope="", *, reason=""):
             raise ValueError(localize("这笔任务已结束或已重新启动"))
         if version >= 15:
             with routing.connection(True) as db:
-                db.execute("""UPDATE jobs SET cancel_requested=1,cancel_reason=coalesce(?,cancel_reason)
-                    WHERE id=? AND status='running' AND json_extract(trace,'$.dsh_control.run_token')=?""",
-                    (note, dispatch_id, run_token))
+                changed = db.execute("""UPDATE jobs SET cancel_requested=1,cancel_reason=coalesce(?,cancel_reason)
+                    WHERE id=? AND status='running' AND cancel_requested=0
+                    AND json_extract(trace,'$.dsh_control.run_token')=?""",
+                    (note, dispatch_id, run_token)).rowcount
+                if not changed:
+                    if db.execute("""SELECT 1 FROM jobs WHERE id=? AND status='running' AND cancel_requested=1
+                                      AND json_extract(trace,'$.dsh_control.run_token')=?""",
+                                  (dispatch_id,run_token)).fetchone():
+                        return {"requested": True}
+                    raise ValueError(localize("这笔任务已结束或已重新启动"))
                 routing.record_stop_request(db, dispatch_id, "panel")
         dsh_control.request_stop(run_token)
     else:
@@ -2045,13 +2058,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             pass
 
     def do_POST(self):
-        action = {"/api/language": "language", "/api/conversation/delete": "delete", "/api/dispatch/stop": "stop",
+        action = {"/api/dsh/schedules": "schedules", "/api/language": "language", "/api/conversation/delete": "delete", "/api/dispatch/stop": "stop",
                   "/api/dispatch/continue": "continue", "/api/dispatch/native":"native", "/api/dispatch/steer": "steer",
                   "/api/dispatch/question/reply": "question_reply", "/api/dispatch/compact": "compact",
                   "/api/update/install": "update", "/api/update/cli": "update", "/api/update/dismiss": "update"}.get(self.path)
         if self.path == "/api/dispatch/subagents":
             action = "subagents"
-        reply_action = action in ("continue", "question_reply", "steer", "native", "subagents")
+        reply_action = action in ("continue", "question_reply", "steer", "native", "subagents", "schedules")
         if not action:
             self.send_error(404)
             return
@@ -2116,6 +2129,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         effort=data.get("effort"), codex_speed=data.get("codex_speed"), codex_model=data.get("codex_model"),
                         dsh_model=data.get("dsh_model"), dsh_allow_subagents=data.get("dsh_allow_subagents"))
                 result = {"dispatch_receipt": receipt, "requested": True}
+            elif action == "schedules":
+                import dsh_automation
+                owner = routing.session_routes.web_owner(data, allow_peer=False)
+                if set(data) != {"conversation_id", "chat_token", "data"}:
+                    raise ValueError("Invalid schedule request.")
+                result = dsh_automation.web_schedules(owner, data["data"])
             elif action == "subagents":
                 import dispatch_children
                 owner = routing.session_routes.web_owner(data)

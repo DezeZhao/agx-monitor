@@ -547,3 +547,49 @@ def run(did, ticket):
             (json.dumps(item), routing.now_ms(), did, ticket),
         )
     return {k: v for k, v in item.items() if k in ("state", "error")}
+
+
+def schedule_control(owner, dispatch, scope="inspect", *, ids=None, revision="", operation=""):
+    """Use a scoped dispatch, never an arbitrary native session or another scheduler."""
+    import dsh_automation
+    routing.identity(owner)
+    routing.identity(dispatch)
+    if scope not in ("inspect","schedule_turn","pause_schedules","pause_and_stop"):
+        raise ValueError("Invalid schedule operation.")
+    if scope != "inspect":
+        routing.identity(operation)
+        if not isinstance(revision,str) or not re.fullmatch("[0-9a-f]{64}",revision):
+            raise ValueError("Read the current schedule control revision first.")
+        if (not isinstance(ids,list) or len(ids)>100 or any(not isinstance(k,str) or not 0<len(k)<=256 for k in ids)
+                or len(set(ids))!=len(ids) or bool(ids)!=(scope!="schedule_turn")):
+            raise ValueError("Specify the exact schedule IDs to pause.")
+    with routing.connection() as db:
+        job=db and db.execute("""SELECT * FROM jobs WHERE conversation=? AND id=? AND executor='dsh'
+            AND status IN ('completed','aborted','failed')""",(owner,dispatch)).fetchone()
+        if not job:
+            raise ValueError("Select a finished DSH dispatch in this chat.")
+        sid=routing.continuation_session("dsh",json.loads(job["trace"]),job["native_session_id"],job["resume"])
+        head=sid and routing.native_session_head(db,"dsh",sid)
+        if not head or head["id"]!=dispatch:
+            raise ValueError("Use the latest dispatch for this session.")
+    with dsh_automation.ledger() as db:
+        binding=db and db.execute("SELECT host,generation FROM sessions WHERE sid=? AND owner=?",(sid,owner)).fetchone()
+    if not binding or binding["host"] not in ("sdk","desktop"):
+        raise ValueError("No schedules controlled by this chat.")
+    host=dsh_native.descriptor() if binding["host"]=="desktop" else dsh_automation.sdk_descriptor()
+    if (not host or host.get("role")!=binding["host"] or host.get("instance")!=binding["generation"]
+            or host.get("scheduleControl")!=1):
+        raise ValueError("Original scheduler offline or outdated. Refresh the original DSH host.")
+    request=dict(action="scheduleControl",scope=scope,owner=owner,dispatch=dispatch,sid=sid,
+                 ids=sorted(ids or []),revision=revision,operation=operation,instance=host["instance"],host=host)
+    try:
+        rows=list(dsh_native.desktop_rows(request,timeout=5 if scope=="inspect" else 15))
+    except (OSError,ValueError,RuntimeError) as exc:
+        raise ValueError("Schedule result unconfirmed. Check status with the same operation ID.") from exc
+    if not rows or not rows[-1].get("ok"):
+        error=next((str(r.get("message","")) for r in rows if r.get("type")=="error"),"")
+        raise ValueError(error[:240] or "Schedule changed. Refresh before retrying.")
+    for row in rows:
+        if row.get("type")=="result" and isinstance(row.get("data"),dict):
+            return row["data"]
+    raise ValueError("Schedule result unavailable.")

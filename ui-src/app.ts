@@ -54,6 +54,8 @@ type Turn = {
       revision?:string; shared_with:string[]; related:{dispatch_id:string;executor:string;directory:string;conversation_id?:string}[];
       waiting_for:string[]; ready:boolean; active?:{dispatch_id:string;executor:string;directory:string;shared:boolean;conversation_id?:string}[]};
   dispatch_notices?:{sender:string;target:string;state:string;created_ms:number;reason?:string}[];
+  stop_state?:string;
+  waiting_for_idle?:{reason:string;since:number;limit_ms:number};
   terminal_delivery?:{state:string;batch?:string;reason?:string}|null;
   cancel_token?: string;
   worker_running?: boolean;
@@ -190,6 +192,7 @@ type DashboardState = {
     dispatch_policy?: DispatchPolicy | 'unavailable';
     has_personal_rule?: boolean;
     codex_transport?: CodexTransport;
+    codex_auto_read?: boolean;
     dsh_receipt?: 'normal' | 'silent';
     receipt_revision?: number;
     default_executor: 'ask' | Executor;
@@ -214,7 +217,7 @@ export type { DashboardState, Turn, Session, Executor, CodexSpeed };
 const isWebMode = window.parent === window;
 let demoMode = false;
 
-const newApp = () => new App({ name: 'Codex Monitor', version: '2.8.13' }, {});
+const newApp = () => new App({ name: 'Codex Monitor', version: '2.8.14' }, {});
 let app = isWebMode ? null : newApp();
 let releasePanel: ReturnType<typeof wireUpdates> | undefined;
 
@@ -1408,6 +1411,35 @@ function selectSession(sessionId: string | null): void {
   }
 }
 
+// Resolve the clicked history row independently of the reply sender or selected card.
+function webScheduleTarget(session:Session) {
+  if (!isWebMode || demoMode) return;
+  const chat=displayOwner(session);
+  const token=state.chat_tokens?.[chat];
+  if (!chat || typeof token!=='string' || !token ||
+      (!allHistory && chat!==(panelConversation() || state.conversation_id)) ||
+      !(state.sessions || []).some(s=>s.conversation_id===chat || s.turns.some(t=>t.conversation_id===chat))) return;
+  const sid=session.executor==='dsh' ? session.turns.at(-1)?.native_session_id || session.session_id : '';
+  return {key:JSON.stringify([rowKey(session),chat,sid]),chat,sid,token};
+}
+function resolveScheduleTarget(key?:string) {
+  const session=state.sessions?.find(s=>key ? webScheduleTarget(s)?.key===key : rowKey(s)===selectedKey);
+  const target=session && webScheduleTarget(session);
+  if(!target)return;
+  const name=state.chat_titles?.[target.chat]?.replace(/\s+/g,' ').trim();
+  const label=chatLabel(target.chat,name && name.length>36 ? name.slice(0,36)+'…' : name);
+  return {...target,label};
+}
+async function sendSchedule(chat:string,token:string,data:Record<string,unknown>) {
+  const response=await fetch('/api/dsh/schedules',{method:'POST',
+    headers:{'Content-Type':'application/json','X-Monitor-Action':'schedules'},
+    body:JSON.stringify({conversation_id:chat,chat_token:token,data})});
+  const result=await response.json();
+  if(!response.ok || result.error || !Array.isArray(result.sessions))throw Error(result.error||'');
+  if(data.operation!=='inspect'){lastFingerprint='';void pollNow()}
+  return result;
+}
+
 function syncRouteUi(executor?: Executor, status?: string, multitask = false): void {
   const control = document.getElementById('route-control');
   if (!control) return;
@@ -1525,7 +1557,8 @@ function syncRouteUi(executor?: Executor, status?: string, multitask = false): v
     if (result.isError) throw Error(reply?.error||'');
     return reply;
   }, app && !demoMode && !isWebMode && allHistory && !state.new_chat_defaults
-    ? {target:currentScopeOwner(), select:switchToInspection} : undefined);
+    ? {target:currentScopeOwner(), select:switchToInspection} : undefined,
+    isWebMode && !demoMode ? {resolve:resolveScheduleTarget,send:sendSchedule} : undefined);
   const hideAccess = !app || state.write_sandbox !== 'full-access';
   const fullAccess = document.getElementById('full-access-note');
   if (fullAccess) fullAccess.hidden = hideAccess;
@@ -2116,12 +2149,25 @@ function openDetail(detail: HTMLDetailsElement) {
 }
 
 function receiptDelivery(t:Turn):string {
+  if(t.stop_state && t.status==='running'){
+    const text=t.stop_state==='stopping' ? tr("正在中止…") :
+      language==='en'?'Stop unconfirmed. Check the DSH host before writing again.':'中止未确认，仍可能写入文件。请核对原 DSH 宿主。';
+    return `<div class="receipt-delivery" role="status">${esc(text)}</div>`;
+  }
+  if(t.waiting_for_idle && t.status==='running'){
+    const wait=t.waiting_for_idle, seconds=Math.ceil(wait.limit_ms/1000);
+    const elapsed=Math.max(0,Math.floor((Date.now()-wait.since)/1000));
+    const label=wait.reason==='inbox'?
+      (language==='en'?'Checking pending DSH messages':'正在核对 DSH 待处理消息'):
+      (language==='en'?'Waiting for DSH to finish its current turn':'正在等待 DSH 当前回合结束');
+    return `<div class="receipt-delivery" role="status">${esc(label)} · ${elapsed} / ${seconds} ${language==='en'?'s':'秒'}</div>`;
+  }
   const delivery=t.terminal_delivery;
   if(!delivery) return '';
   const en=language==='en';
   const states:Record<string,string>=en?
-    {archived:'Archived',queued:'Queued',confirming:'Check delivery',delivered:'Delivered',tool_read:'Confirmed in chat'}:
-    {archived:'已留档',queued:'待投递',confirming:'投递待核对',delivered:'已送达',tool_read:'对话已确认'};
+    {staging:'Awaiting receipt',archived:'Archived',queued:'Queued',confirming:'Check delivery',delivered:'Delivered',tool_read:'Confirmed in chat'}:
+    {staging:'等待生成回执',archived:'已留档',queued:'待投递',confirming:'投递待核对',delivered:'已送达',tool_read:'对话已确认'};
   const reasons:Record<string,string>=en?
     {requested_abort:'Cancelled by request',reminder_only:'Reminder only',continued:'Continued',silent:'Silent'}:
     {requested_abort:'主动中止',reminder_only:'仅提醒',continued:'已续接',silent:'静默'};
@@ -3671,7 +3717,7 @@ let dialogGlobalDefaults = false;
 let openModelSettingsFn: ((executor: Executor, pending?: string, empty?: boolean, globalDefaults?: boolean) => void) | null = null;
 type DispatchPolicy = 'proactive' | 'on-demand';
 type DefaultsDraft = { dispatch_policy?: DispatchPolicy; codex_transport?: CodexTransport; default_executor?: 'ask' | Executor; workspace_mode?: WorkspaceMode; codex_speed?: CodexSpeed;
-  dsh_receipt?: 'normal'|'silent'; receipt_revision?: number };
+  codex_auto_read?: boolean; dsh_receipt?: 'normal'|'silent'; receipt_revision?: number };
 let defaultsDraft: DefaultsDraft = {};
 
 function emptyModelExecutors(): Executor[] {
@@ -4252,10 +4298,15 @@ function syncDefaultsDialog(): void {
   }
   const transport = document.getElementById('defaults-transport');
   if (transport) transport.hidden = !g?.codex_transport;
+  const currentTransport = defaultsDraft.codex_transport ?? g?.codex_transport;
   for (const btn of dialog.querySelectorAll<HTMLButtonElement>('[data-codex-transport]')) {
-    btn.setAttribute('aria-pressed', String(btn.dataset.codexTransport === (defaultsDraft.codex_transport ?? g?.codex_transport)));
+    btn.setAttribute('aria-pressed', String(btn.dataset.codexTransport === currentTransport));
     btn.disabled = choiceBusy;
   }
+  const autoRead = dialog.querySelector<HTMLButtonElement>('#codex-auto-read')!;
+  document.getElementById('defaults-auto-read')!.hidden = typeof g?.codex_auto_read !== 'boolean';
+  autoRead.setAttribute('aria-checked', String(defaultsDraft.codex_auto_read ?? g?.codex_auto_read ?? false));
+  autoRead.disabled = choiceBusy || currentTransport !== 'app-server';
   const section = document.getElementById('defaults-receipts');
   if (section) section.hidden = !g?.dsh_receipt;
   for(const b of dialog.querySelectorAll<HTMLButtonElement>('[data-default-receipt]')){
@@ -4326,6 +4377,12 @@ function wireDefaultsDialog(): void {
       syncDefaultsDialog();
       return;
     }
+    const autoRead = target.closest<HTMLButtonElement>('#codex-auto-read');
+    if (autoRead && !autoRead.disabled) {
+      defaultsDraft.codex_auto_read = autoRead.getAttribute('aria-checked') !== 'true';
+      syncDefaultsDialog();
+      return;
+    }
     const receiptBtn = target.closest<HTMLButtonElement>('[data-default-receipt]');
     if(receiptBtn && !receiptBtn.disabled){
       defaultsDraft.dsh_receipt=receiptBtn.dataset.defaultReceipt as 'normal'|'silent';
@@ -4374,6 +4431,9 @@ function wireDefaultsDialog(): void {
       }
       // Re-selecting the current environment value explicitly persists it across upgrades.
       if (defaultsDraft.codex_transport) globalChanges.codex_transport = defaultsDraft.codex_transport;
+      if (defaultsDraft.codex_auto_read !== undefined && defaultsDraft.codex_auto_read !== g?.codex_auto_read) {
+        globalChanges.codex_auto_read = defaultsDraft.codex_auto_read;
+      }
       if(defaultsDraft.dsh_receipt && defaultsDraft.dsh_receipt!==g?.dsh_receipt){
         globalChanges.dsh_receipt=defaultsDraft.dsh_receipt;
         globalChanges.receipt_revision=defaultsDraft.receipt_revision;
@@ -4806,7 +4866,7 @@ function syncReply(form: HTMLFormElement): void {
   const hint = form.querySelector('.reply-actions small')!;
   if (turn?.dsh_external_running) {
     hint.textContent = busyGoal ? tr("请等当前回合结束后再恢复目标。")
-      : canContinue(turn) ? tr("定时任务执行中。发送后最多等 30 秒，空闲后继续。")
+      : canContinue(turn) ? tr("定时任务执行中。发送后最多等 120 秒，空闲后继续。")
       : tr("DSH 会话正在使用中，请等当前回合结束。");
   } else hint.textContent = canContinue(turn)
     ? turn?.latest_parent ? (language==='en'?'Continues the latest turn in this session.':'将在这条会话的最新一轮之后继续。') : tr("发送后，将在原会话开始下一轮。")
@@ -5129,7 +5189,7 @@ function wireControls(): void {
       dispatch_id:source.dispatch_id!,
       conversation_id:source.conversation_id!,
     };
-    const watchTarget=app && !scope.all_history && turn?.conversation_id===scope.conversation_id &&
+    const watchTarget=isWebMode ? webScheduleTarget(session)?.key : app && !scope.all_history && turn?.conversation_id===scope.conversation_id &&
       (!hostConversation || hostConversation===scope.conversation_id) ? turn?.dispatch_id : undefined;
     const workspace = turn?.workspace;
     const project = state.history_projects?.[displayOwner(session)];

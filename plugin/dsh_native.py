@@ -388,6 +388,12 @@ def prepare(job, trace, private, env, *, action="run"):
     if host:
         if host.get("role") == "sdk" and action == "run" and not body["noSubagents"]:
             body["childModels"] = dsh_subagent_models.inherited("sdk-preset", env)
+        if action == "run" and job.get("attempt_id") and job.get("conversation") and job.get("id"):
+            if host.get("dispatchStop") != 1 or not host.get("instance"):
+                raise ValueError("Reload the DSH bridge for verified cancellation. No prompt submitted.")
+            body.update(owner=job["conversation"], dispatch=job["id"])
+            trace["dsh_host"] = dict(role=host.get("role","desktop"), instance=host.get("instance"),
+                                     stop=host.get("dispatchStop") == 1)
         body["host"] = host
         args = [sys._base_executable, "-I", __file__]
     else:

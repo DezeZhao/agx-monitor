@@ -57,7 +57,9 @@
 #inspection-dialog .iw-brand{width:39px;height:39px;flex:none}
 #inspection-dialog h2{font:650 clamp(15px,4.65vw,17px)/1.4 var(--sans);letter-spacing:-.2px}
 #inspection-dialog h3{font:650 14px/1.5 var(--sans)}
-#inspection-dialog #iw-owner{display:block;font-size:11.5px;margin-top:2px}
+#inspection-dialog .iw-top:has(nav[hidden]){padding-bottom:14px}
+#inspection-dialog .iw-top .iw-row>div{min-width:0}
+#inspection-dialog #iw-owner{display:block;max-height:4.7em;overflow:auto;font-size:11.5px;margin-top:2px}
 #inspection-dialog #iw-close{margin-left:auto;width:32px;min-height:32px;flex:none;background:var(--surface-subtle);color:var(--ink-2);border:none;padding:0;border-radius:50%;font-size:20px;line-height:1}
 #inspection-dialog #iw-close:hover{background:var(--surface-warm);color:var(--ink)}
 #inspection-dialog nav {

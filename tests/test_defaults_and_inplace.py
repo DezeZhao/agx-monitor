@@ -241,6 +241,34 @@ class DefaultsAndInPlaceTests(unittest.TestCase):
         routing.prepare("chat", "two", "second", str(self.repo), "read-only")
         self.assertEqual(self.spawn.call_args.kwargs["env"][routing.TRANSPORT_ENV], "app-server")
 
+    def test_auto_read_is_opt_in_per_app_server_launch(self):
+        import server
+        def enabled():
+            return routing.context_state("chat")["global_defaults"]["codex_auto_read"]
+
+        os.environ[routing.AUTO_READ_ENV] = "1"  # The host cannot opt the user in.
+        self.assertIs(enabled(), False)
+        routing.save_global_defaults(default_executor="codex", codex_transport="app-server")
+        routing.prepare("chat", "off", "first", str(self.repo), "read-only")
+        self.assertNotIn(routing.AUTO_READ_ENV, self.spawn.call_args.kwargs["env"])
+        self.finish("off")
+        with patch.object(server.model_catalog, "configured_fast", return_value=False):
+            saved = server.save_global_defaults(codex_auto_read=True).model_dump(by_alias=True)
+        self.assertIs(saved["structuredContent"]["global_defaults"]["codex_auto_read"], True)
+        with self.assertRaises(ValueError):
+            routing.save_global_defaults(codex_auto_read="false", codex_transport="exec")
+        routing.save_global_defaults(codex_speed="standard")
+        routing.prepare("chat", "on", "second", str(self.repo), "read-only")
+        first = self.spawn.call_args.kwargs["env"]
+        self.finish("on")
+        routing.save_global_defaults(codex_transport="exec")
+        self.assertIs(enabled(), True)
+        routing.prepare("chat", "exec", "third", str(self.repo), "read-only")
+        self.assertNotIn(routing.AUTO_READ_ENV, self.spawn.call_args.kwargs["env"])
+        routing.save_global_defaults(codex_auto_read=False)
+        self.assertIs(enabled(), False)
+        self.assertEqual(first[routing.AUTO_READ_ENV], "1")
+
     def test_default_snapshot_is_stable_and_combined_save_is_atomic(self):
         routing.save_global_defaults(default_executor="codex", codex_speed="fast")
         routing.save_global_defaults(conversation="configured", default_executor="dsh",
