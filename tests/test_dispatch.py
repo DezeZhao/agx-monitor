@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from mcp.types import CallToolRequestParams  # Import before mocking subprocess.Popen on Windows.
 from unittest.mock import MagicMock, patch
 
 PLUGIN = Path(__file__).resolve().parents[1] / "plugin"
@@ -479,7 +480,6 @@ class DispatchTests(unittest.TestCase):
 
     def test_monitor_hook_binds_direct_and_wrapped_calls(self):
         import runpy
-        from mcp.types import CallToolRequestParams
         bind = runpy.run_path(str(PLUGIN / 'scripts/conversation.py'))['bind']
         hook = json.loads((PLUGIN / 'hooks.json').read_text())['monitor-conversation']['PreToolUse'][0]
         for tool in ('open_codex_monitor', 'set_monitor_executor', 'get_dispatch_status', 'continue_monitor_dispatch',

@@ -107,8 +107,8 @@
 #more-wrap{display:none;position:relative}
 #more-btn{font-size:19px;line-height:1}
 @media(min-width:781px){
-  #more-wrap:has(#menu-export-all:not([hidden]),#native-entry:not([hidden]),#inspection-entry:not([hidden]),#menu-check-update:not([hidden])) { display:block; }
-  #more-menu button:not(#menu-export-all,#menu-detect,#inspection-entry,#menu-check-update,#native-entry) { display:none; }
+  #more-wrap:has(#menu-export-all:not([hidden]),#native-entry:not([hidden]),#inspection-entry:not([hidden]),#menu-check-update:not([hidden]),#menu-tools:not([hidden])) { display:block; }
+  #more-menu button:not(#menu-export-all,#menu-detect,#inspection-entry,#menu-check-update,#menu-tools,#native-entry) { display:none; }
 }
 #more-menu {
   position:absolute; z-index:10; right:0; top:calc(100% + 6px);

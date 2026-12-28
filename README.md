@@ -344,13 +344,31 @@ python install.py verify
 
 ## 进阶玩法与常用配置
 
-### 排查 MCP 参数错误
+### 工具消失或参数报错
 
-从 v2.8.13 起，安装器默认直接注册模型可用的 16 个工具，保留用户设置的 `eager` 选项。升级后请重载 Monitor。优先直接调用原生工具。旧入口 `call_mcp_tool` 的 `Arguments` 应为 JSON 对象，空参数请用 `{}`。
+v2.8.15 默认预加载派单 `open_codex_monitor` 和续接 `continue_monitor_dispatch`，其余 14 项按需加载。31 项面板操作仍只供面板使用。从 v2.8.13 或 v2.8.14 升级时，完全匹配旧版全开默认值的配置会迁移一次。若要保留全开，请在安装命令中加 `--keep-tool-loading`。混合设置和已有禁用限制会保留。
+
+找不到工具或宿主提示未启用时，先停下该操作。可在「更多 → 工具加载与恢复」查看本地名单并复制命令。即使面板打不开，也可以直接在解压的 v2.8.15 安装包目录中检查。
+
+```sh
+python install.py doctor --host
+python install.py tools --mode recommended
+python install.py tools --mode lazy
+python install.py tools --enable list_dsh_models
+python install.py tools --undo
+```
+
+每条 `tools` 命令单独预览一种方案。确认影响范围后，只给选中的命令加 `--apply`。`recommended` 恢复推荐设置，`open` 或 `continue` 只预加载相应入口，两项都消失时可试 `lazy` 全部按需。用 `--disable 工具名` 可将单项改回按需。设置对所有聊天生效，保留服务禁用状态与授权限制。请等任务结束后应用，再手动刷新 Monitor 或重载插件，重新检查。撤销会保留后来手改的字段。若退版时也要恢复之前的加载设置，请先撤销再退版。
+
+`doctor` 查看本地配置。`--host` 尝试核对唯一匹配的桌面实例，加 `--workspace "项目绝对路径"` 可计入项目技能。重点看 `dropped` 中是否有目标工具。余量为负时，宿主也可能只裁掉别的服务。若宿主状态未知，请检查注册名、禁用项和当前实际工具列表。全按需仍超限时，请自行减少其他定制内容。切换设置不会补发请求。
+
+如果诊断建议 `check_cache_and_reload`，宿主实际预加载了全部工具。检查当前用户对工具缓存目录的写入权限，再手动重载。若缓存无法写入，改成全部按需后宿主仍可能全量预加载。
+
+优先用本轮实际列出的原生入口。对列在按需清单里的工具，用 `call_mcp_tool` 传对象，例如 `{"ServerName":"antigravity-codex-monitor_monitor","ToolName":"list_dsh_models","Arguments":{}}`。服务名以实际注册为准，已有 JSON 文本请先解析。
 
 已有整段 JSON 时，可以直接交给对应的原生工具。例如，调用原生 `get_dispatch_status` 时，`{"dispatch_id":"review-1"}`、`{"Arguments":{"dispatch_id":"review-1"}}` 和 `{"Arguments":"{\"dispatch_id\":\"review-1\"}"}` 均可。使用 `Arguments` 时，把全部业务字段放在里面，勿混用两种写法。插件在本次调用中还原参数并按原工具校验，保留聊天绑定与授权检查，不再读取失败记录提示模型补发。
 
-Antigravity CLI 1.6.4 的内置 `call_mcp_tool` 会在插件钩子运行之前拒绝字符串，报 `/Arguments: got string, want object`。如需传字符串，请在首次调用时就使用原生工具。若此前手动关闭了某工具的预加载，请将该工具的 `eager` 设为 `true` 并重载。投递结果不明时先核对原派单 ID。
+Antigravity CLI 1.6.4 可能在钩子运行前拒绝字符串。只有明确在执行前被拒绝的只读查询，才可将相同参数改成对象纠正一次。若某一项反复报错，可预览单项预加载并检查预算。写操作、超时或投递结果不明时先核对原始 ID 和回执，不自动重发。
 
 MCP 服务收到异常编码时，会在已有的 `CODEX_HOME` 目录下尝试追加 `monitor-mcp-input.jsonl`，默认目录为 `~/.codex`。日志记录时间、入口、已知工具名、异常字段的类型和处理结果，不写入聊天 ID、提示词或参数值。达到 256 KiB 后停止追加。若报错发生在宿主将请求送达服务之前，请同时记录宿主版本、时间和错误提示。
 

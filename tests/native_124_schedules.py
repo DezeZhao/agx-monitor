@@ -3,6 +3,8 @@
 python tests/native_124_schedules.py path/to/lib/bin.js pause|queue|migrate sdk|desktop standard|ptc
 """
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+import json
 import os
 import subprocess
 import sys
@@ -64,7 +66,6 @@ assert rows[-1].get('ok') and sum(r['type']=='accepted' for r in rows)==1, rows[
 assert next(r['sessionId'] for r in rows if r['type']=='session')==req['session']
 print(host['instance'])
 """
-        import json
         from pathlib import Path
         req = dict(action='run',request=uuid4().hex,session=sid,monitorResume=True,agent=preset,
                    effort='low',cwd=str(cwd),sandbox='read-only',permission='read-only',noSubagents=True,
@@ -157,9 +158,23 @@ print(host['instance'])
             live = until('active',lambda: control(host)['run'])
             assert live['plans']==[selected], live
             if mode=='queue':
-                until('committed second delivery', lambda: query(
-                    'SELECT message FROM deliveries WHERE plan=? AND slot=? AND sid=?',
-                    tasks['queued'],(when+7)*1000,sid),25)
+                def committed():
+                    if role == 'sdk':
+                        return query('SELECT message FROM deliveries WHERE plan=? AND slot=? AND sid=?',
+                                     tasks['queued'], (when+7)*1000, sid)
+                    # Only the SDK's dsh-storage backend journals to deliveries.
+                    # Desktop persists the same identity in its native schedule store.
+                    store = auto.root().parent/'storages'/'schedule.json'
+                    try:
+                        records = json.loads(store.read_bytes())['tables']['tasks']
+                    except (FileNotFoundError, json.JSONDecodeError):
+                        return False
+                    receipt = records[tasks['queued']].get('lastDelivery') or {}
+                    if not receipt.get('messageId') or receipt.get('targetSessionId') != sid:
+                        return False
+                    slot = datetime.fromisoformat(receipt['scheduledAt'].replace('Z', '+00:00'))
+                    return slot.timestamp() == when+7
+                until('committed second delivery', committed, 25)
                 assert runs()==[(selected,when*1000,'running')], runs()
                 snap = control(host)
                 result = control(host,'pause_and_stop',[selected,tasks['queued']],snap)

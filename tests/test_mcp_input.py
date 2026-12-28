@@ -109,6 +109,7 @@ server.mcp.run()
                          {"Arguments": {"conversation_id": 1}}, {"Arguments": '["never-log-this"]'}):
                 refused.append(send("tools/call", dict(name=name, arguments=args)))
             for payload, field in [
+                (dict(arguments=None), "arguments"),
                 (dict(arguments='["never-log-this"]'), "arguments"),
                 (dict(arguments='{"ambiguous":1,"ambiguous":2}'), "arguments"),
                 (dict(arguments={}, _meta="never-log-this"), "_meta"),

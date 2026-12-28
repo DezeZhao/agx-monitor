@@ -392,5 +392,9 @@
   "后续新任务使用外置工作区。续跑、定时计划和已有工作树保留原目录。": "Use external workspaces for new tasks. Resumes, schedules and existing checkouts retain their locations.",
   "后续新任务恢复默认工作区。已有文件保留原位。": "Restore the default location for new tasks. Existing files stay in place.",
   "复制当前文件和未忽略的改动。原工作树、暂存区及会话绑定保留。": "Copy current files and non-ignored changes. Keep the original checkout, index and session bindings.",
-  "这笔任务已结束，请刷新面板": "This task has ended. Refresh the panel."
+  "这笔任务已结束，请刷新面板": "This task has ended. Refresh the panel.",
+  "请手动刷新 Monitor 或重载插件，再检查宿主工具状态。": "Refresh Monitor or reload the plugin manually, then check host tool status.",
+  "旧版默认工具已改为仅预加载派单和续接。可用 python install.py tools --undo --apply 撤销。": "Only submit and continue are preloaded after migration. Undo with python install.py tools --undo --apply.",
+  "工具设置已保存。": "Tool settings saved.",
+  "仅预览，未修改工具设置。": "Preview only. Tool settings are unchanged."
 }

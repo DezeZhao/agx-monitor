@@ -20,9 +20,17 @@ description: Use Antigravity Codex Monitor for scoped Codex or DeepSeek Harness 
 
 ## Submit and continue
 
-Use the registered native `mcp_<server>_<tool>` on the first call, even when resuming a chat that used an older wrapper. Pass named fields directly. For an existing payload, supply only `Arguments` on that native tool. It accepts either an object or JSON text. Keep all original values, types and IDs together.
+Check the current tool list, including when resuming an older chat. Submit and continue are normally native. If the exact native tool is listed, use named fields directly or pass an existing payload as its sole `Arguments` field (object or JSON text). Keep all values, types and IDs together.
 
-Only a lazy tool needs `call_mcp_tool`. Its `Arguments` must be an object such as `{"dispatch_id":"review-1"}` or `{}`. The host rejects text here before Monitor runs. Do not automatically retry failed calls or repeat successful siblings. Verify uncertain delivery by the original dispatch ID.
+For a listed lazy tool, read its cached schema and use `call_mcp_tool` with the actual ServerName, ToolName and one Arguments object. Parse saved JSON before calling. Omit toolSummary, proof and nested Arguments. Empty input is `{}`. Preserve booleans, integers, lists and answer objects. Example with a sample dispatch ID and the default server:
+
+```json
+{"ServerName":"antigravity-codex-monitor_monitor","ToolName":"get_dispatch_status","Arguments":{"dispatch_id":"review-1","final_message_limit":200,"include_schedule_control":true}}
+```
+
+If a tool is missing from both lists or reported as not enabled, stop that action and check Monitor tool loading. Do not guess a route or substitute another executor. A native tool dropped for budget reasons may also be unavailable through call_mcp_tool.
+
+Only for get_dispatch_status, list_codex_models, list_dsh_models, list_dsh_workspaces, list_codex_sessions, list_dsh_sessions and read_dsh_session, correct string Arguments to an object once if the host explicitly rejected this exact lookup before execution and every field can be preserved. Error text alone is insufficient. Never repeat successful siblings. For timeouts, generic errors, denials or actions with side effects, do not resubmit. Check the original receipt, panel or artifact. Keep the original dispatch, parent, reply, steer and operation IDs. If repeated input failures affect one tool, suggest preloading just that tool after checking the budget.
 
 Follow explicit user instructions first, then personal dispatch rules in rules/AGENTS.local.md, then the panel preference. In proactive mode (the default), follow Monitor's built-in delegation guidance. In on-demand mode, handle routine work directly and start a new dispatch only if the user requests Codex or DSH for that task. Continue following existing dispatches in either mode. Use the registered Monitor tools and the current receipt for dispatch, permissions and follow-up. Older standalone skills may describe a different server, sandbox, set of models or way to resume. For Monitor, use this workflow even when an older skill is present.
 

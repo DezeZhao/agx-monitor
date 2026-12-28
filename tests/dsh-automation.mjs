@@ -88,6 +88,27 @@ try{
   await api.reconcileInbox(agent);
   assert.equal(wakes,1);
   assert.equal(agent.inbox.nextTurn.length,0);
+  const last={messageId:'desktop',targetSessionId:sid,scheduledAt:when.toISOString()};
+  const desktop=message('desktop',[{...batch[1],occurrence_at:when.toISOString()}]);
+  const save=(proof,status='paused')=>db.prepare("UPDATE plans SET last=?,status=? WHERE id='two'")
+    .run(typeof proof==='string'?proof:JSON.stringify(proof),status);
+  for(const [proof,status] of [['{'],[null],[{...last,messageId:'other'}],[{...last,targetSessionId:'other'}],
+      [{...last,scheduledAt:slot}],[last,'active']]){
+    save(proof,status);
+    agent.inbox.nextTurn=[desktop];
+    await api.reconcileInbox(agent);
+    assert.deepEqual(agent.inbox.nextTurn,[desktop]);
+  }
+  save(last);
+  for(const other of [typed,unknown,message('foreign',batch.slice(1))]){
+    agent.inbox.nextTurn=[desktop,other];
+    await api.reconcileInbox(agent);
+    assert.deepEqual(agent.inbox.nextTurn,[desktop,other]);
+  }
+  agent.inbox.nextTurn=[desktop];
+  await api.reconcileInbox(agent);
+  assert.deepEqual(agent.inbox.nextTurn,[]);
+  assert.equal(wakes,1);
   services.sandboxPolicy.overrideOf=()=> 'workspace-write';
   assert.equal((await enter()).kind,'reject');
   assert.equal(db.prepare('SELECT issue FROM sessions WHERE sid=?').get(sid).issue,'scheduled access changed');

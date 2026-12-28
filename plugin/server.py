@@ -107,8 +107,8 @@ class MonitorServer(_MCPServer):
         return tools
 
     async def call_tool(self, name, arguments, *args, **kwargs):
+        from mcp_input import MODEL_TOOLS, diagnostic, validated_fields, validate_named
         if arguments and "toolSummary" in arguments:
-            from mcp_input import MODEL_TOOLS
             if name in MODEL_TOOLS:
                 if not isinstance(arguments["toolSummary"], str):
                     return CallToolResult(isError=True, content=[TextContent(type="text",
@@ -116,16 +116,19 @@ class MonitorServer(_MCPServer):
                 # Some host versions forward the label, others strip it.
                 # Keep the original handler schema and never read it as payload.
                 arguments = {k: v for k, v in arguments.items() if k != "toolSummary"}
-        if arguments and "Arguments" in arguments:
-            from mcp_input import MODEL_TOOLS, diagnostic, validated_fields
+        if name in MODEL_TOOLS or (arguments and "Arguments" in arguments):
+            packed = isinstance(arguments, dict) and "Arguments" in arguments
             try:
                 if name not in MODEL_TOOLS:
                     raise ValueError("Unsupported tool")
-                fields = validated_fields(arguments, self._tool_manager.get_tool(name).parameters)
+                schema = self._tool_manager.get_tool(name).parameters
+                fields = (validated_fields(arguments, schema) if packed else
+                          validate_named({} if arguments is None else arguments, schema))
             except (ValueError, RecursionError):
-                diagnostic("stdio", name, "Arguments", arguments["Arguments"], "refused")
+                diagnostic("stdio", name, "Arguments" if packed else "fields",
+                           arguments["Arguments"] if packed else arguments, "refused")
                 return CallToolResult(isError=True, content=[TextContent(type="text",
-                    text="Invalid Monitor input. Pass the tool’s fields directly or supply one complete Arguments object.")])
+                    text="Invalid Monitor fields. Use named fields inside a single object for lazy calls. Check required fields and types.")])
             arguments = fields
         return await super().call_tool(name, arguments, *args, **kwargs)
 
@@ -138,8 +141,11 @@ mcp = MonitorServer(
     "antigravity-codex-monitor",
     instructions=(
         "Monitor dispatches local Codex and DSH tasks from Antigravity and reports their progress. "
-        "Use each native tool directly with named fields. For an existing JSON payload, pass only "
-        "Arguments to that same native tool. The host's lazy call_mcp_tool requires an object. "
+        "Use the current tool list. For a listed native tool, pass named fields or only Arguments (object or JSON text). "
+        "For a listed lazy tool use call_mcp_tool with ServerName, ToolName and a single Arguments object, "
+        "e.g. {} for no fields. Never stringify or nest it. If missing from both lists, check loading settings. "
+        "Never resend actions after errors. Only a read-only lookup explicitly rejected before execution "
+        "for string Arguments may be corrected once with an equivalent object. "
         "Use the current Antigravity conversation_id for scoped calls. Open the panel or submit a task "
         "with open_codex_monitor, then use continue_monitor_dispatch for a finished turn, "
         "steer_monitor_dispatch for a running turn, reply_to_monitor_question for a pending question, "

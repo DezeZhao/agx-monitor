@@ -1479,7 +1479,7 @@ if sys.argv[1] != 'child':
             config = json.loads((target/'mcp_config.json').read_text(encoding='utf-8'))
             self.assertEqual(config['mcpServers'], {'monitor': {
                 'command':sys.executable, 'args':['${PLUGIN_ROOT}/server.py'],
-                'tools': {name: {'eager': True} for name in installer.DIRECT_TOOLS},
+                'tools': {name: {'eager': name in installer.tool_loading.CORE} for name in installer.MODEL_TOOLS},
             }})
             self.assertEqual((target/'LICENSE').read_bytes(), (ROOT/'LICENSE').read_bytes())
             config['mcpServers']['monitor'].update(env={'EXAMPLE_SETTING':'v'}, args=['${PLUGIN_ROOT}/server.py', '--enable-http'])
@@ -1494,7 +1494,10 @@ if sys.argv[1] != 'child':
                      "dismiss_monitor_upgrade", "confirm_monitor_dispatch", "continue_monitor_dispatch", "steer_monitor_dispatch",
                      "list_codex_sessions", "list_dsh_sessions", "read_dsh_session", "list_dsh_workspaces", "manage_dsh_workspace",
                      "reply_to_monitor_question", "set_monitor_executor", "set_codex_dispatch_speed", "list_dsh_models", "list_codex_models")]
-            tools.extend({"name": name, "_meta": {"ui": {"visibility": ["app"]}}} for name in panel_names)
+            panel_names.extend(t["name"] for t in tools if t["name"] not in installer.MODEL_TOOLS)
+            tools = [t for t in tools if t["name"] in installer.MODEL_TOOLS]
+            tools.extend({"name": name, "_meta": {"ui": {"visibility": ["app"]}}}
+                         for name in panel_names + ["set_monitor_language"])
             listing = fake.with_suffix(".json")
             listing.write_text(json.dumps(tools), encoding="utf-8")
             fake.write_text('''import json, sys
@@ -1634,7 +1637,7 @@ for line in sys.stdin:
             installer.install(args)
             probe.assert_called_once_with(previous)
             check_reader.assert_called_once_with(previous)
-        config['mcpServers']['monitor']['tools'] = {name: {'eager': True} for name in installer.DIRECT_TOOLS}
+        config['mcpServers']['monitor']['tools'] = {name: {'eager': name in installer.tool_loading.CORE} for name in installer.MODEL_TOOLS}
         self.assertEqual(json.loads((target/'mcp_config.json').read_bytes()), config)
         self.assertEqual((target/'workspace-names.json').read_bytes(), policy)
 
@@ -1666,7 +1669,7 @@ for line in sys.stdin:
 
     def test_static_and_shell_syntax(self):
         manifest = json.loads((ROOT/'plugin/plugin.json').read_text(encoding='utf-8'))
-        self.assertEqual(manifest['version'],'2.8.14')
+        self.assertEqual(manifest['version'],'2.8.15')
         ps = (ROOT/'plugin/scripts/run-codex.ps1').read_text(encoding='utf-8')
         sh = (ROOT/'plugin/scripts/run-codex.sh').read_bytes().decode('utf-8')
         self.assertNotIn('\r', sh)

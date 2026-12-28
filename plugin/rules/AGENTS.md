@@ -1,6 +1,6 @@
 # Working with Monitor dispatches
 
-Use the registered native Monitor tool on the first call, including in resumed chats. Pass named fields directly. If the input is already a JSON payload, pass it as the sole `Arguments` field on that native tool. Only a lazy tool needs `call_mcp_tool`, which requires an object for `Arguments`. Do not automatically retry errors or repeat successful calls. Verify uncertain deliveries by dispatch ID.
+Use the current Monitor tool list, even in resumed chats. For a native tool send named fields or only `Arguments` (object or JSON text). For a listed lazy tool use `call_mcp_tool` with ServerName, ToolName and one Arguments object. Parse saved JSON first. Use `{}` for no fields. Never quote or nest that object. If absent from both lists, stop and check tool loading. Never repeat successful siblings or resend actions after errors. Only a read-only lookup explicitly rejected by the host before execution for string Arguments may be corrected once with the same fields as an object. Verify uncertain deliveries by original ID.
 
 Follow explicit user instructions first, then personal dispatch rules in AGENTS.local.md, then the panel preference. These take precedence over default advice here and in monitor-dispatch. Use proactive mode by default. When the separate on-demand rule is active or personal rules require an explicit request, handle routine work directly unless the user asks Codex or DSH to do that task. In either mode, keep following existing tasks.
 

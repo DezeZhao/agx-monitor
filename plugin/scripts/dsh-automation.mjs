@@ -366,9 +366,18 @@ export function installAutomation(ctx, role, instance=uid(), startupHooks) {
         const receipt=one('SELECT state FROM runs WHERE plan=? AND slot=? AND sid=? AND message=?',
           plan,slot,sid,message.id);
         if(receipt && ['completed','aborted','failed'].includes(receipt.state))return 'old';
+        if(receipt)return 'unknown';
+        // Desktop does not use the SDK delivery journal. Its owned plan carries
+        // the native lastDelivery. Only discard this exact paused occurrence.
+        if(role==='desktop' && p.status==='paused'){
+          let last;
+          try { last=JSON.parse(p.last); } catch { return 'unknown'; }
+          if(last?.messageId===message.id && last.targetSessionId===sid &&
+             Date.parse(last.scheduledAt)===slot)return 'old';
+        }
         const proof=one('SELECT 1 FROM deliveries WHERE plan=? AND slot=? AND sid=? AND message=?',
           plan,slot,sid,message.id);
-        if(!proof || receipt)return 'unknown';
+        if(!proof)return 'unknown';
         if(p.status==='paused')return 'old';
         return ['active','ended'].includes(p.status)?'due':'unknown';
       });

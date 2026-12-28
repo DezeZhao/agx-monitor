@@ -337,13 +337,31 @@ The dialog shows the Monitor and terminal versions separately. If an older Deskt
 
 ## Advanced Configuration & Troubleshooting
 
-### MCP parameter errors
+### Missing Monitor tools or parameter errors
 
-Starting with v2.8.13, installation registers the 16 model-visible tools up front by default and preserves explicit `eager` settings. Reload Monitor after upgrading. Prefer native tools. The legacy `call_mcp_tool` wrapper requires an object for `Arguments`, including `{}` for empty input.
+In v2.8.15, Monitor preloads `open_codex_monitor` and `continue_monitor_dispatch`. The remaining 14 tools load on demand. The 31 panel actions stay private to the panel. Upgrading a stock all-preloaded v2.8.13 or v2.8.14 configuration converts it once. To retain that setup, add `--keep-tool-loading` to the install command. Mixed choices and explicit restrictions are preserved.
+
+If a tool is missing or the host says it is not enabled, stop that action. In **More → Tool loading and recovery**, review the local list and copy the commands. You can also use the extracted v2.8.15 package directly when the panel is unavailable.
+
+```sh
+python install.py doctor --host
+python install.py tools --mode recommended
+python install.py tools --mode lazy
+python install.py tools --enable list_dsh_models
+python install.py tools --undo
+```
+
+Each `tools` command previews a separate option. Choose one and append `--apply` after checking its scope. `open` or `continue` preloads only that entry. Try `lazy` if both disappear. `--disable NAME` returns one tool to on-demand loading. These settings apply across chats. They never enable a disabled service or grant permissions. Wait for active work to finish, refresh Monitor manually or reload the plugin, then run the check again. Undo preserves later edits. If rolling back, undo the loading change first to restore the earlier flags.
+
+`doctor` reads local settings. Optional `--host` checks a single matching Desktop instance. Add `--workspace "/absolute/project/path"` for project skills. Look for the exact tool in `dropped`. A negative shared balance alone may reflect other tools. If the host cannot be verified, check the active registration, disabled tools and current tool lists. If all-on-demand still exceeds the budget, reduce other customizations you control. Loading changes never resend requests.
+
+If the suggestion is `check_cache_and_reload`, the host actually preloaded every tool. Check write access to the tool cache and reload manually. If the cache cannot be written, the host may preload everything even in lazy mode.
+
+Use the current native entry when available. For tools listed as lazy, pass an object to `call_mcp_tool`, for example `{"ServerName":"antigravity-codex-monitor_monitor","ToolName":"list_dsh_models","Arguments":{}}`. Use the actual server name. Parse saved JSON first.
 
 For a saved JSON payload, use the same native tool. For example, native `get_dispatch_status` accepts `{"dispatch_id":"review-1"}`, `{"Arguments":{"dispatch_id":"review-1"}}` or `{"Arguments":"{\"dispatch_id\":\"review-1\"}"}`. Put all fields inside `Arguments` when using it. Monitor decodes and validates the fields in that call, retaining the tool's permissions and conversation checks. It no longer reads failed calls to prompt a model retry.
 
-Antigravity CLI 1.6.4 rejects strings in its built-in `call_mcp_tool` with `/Arguments: got string, want object` before the plugin hook runs. Use the native tool from the start for JSON text. If you previously opted out of eager loading for that tool, set its `eager` option to `true` and reload. Verify the original dispatch ID when delivery is uncertain.
+Antigravity CLI 1.6.4 may reject a string before the hook runs. Only a read-only lookup explicitly rejected before execution may be corrected once with the same fields as an object. For repeated failures, preview preloading that one tool and check the budget. For writes, timeouts or uncertain delivery, check the original ID and receipt before doing anything else.
 
 When the server sees an encoding anomaly, it tries to append a record to `monitor-mcp-input.jsonl` in the existing `CODEX_HOME` directory, normally `~/.codex`. Records contain the time, processing stage, known tool name, field, input type and outcome. Chat IDs, prompts and argument values are omitted. Logging to the file stops at 256 KiB. If the host rejects a call before delivery, include the host version, time and error message in your report.
 

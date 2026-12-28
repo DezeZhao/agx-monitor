@@ -150,7 +150,7 @@ type Session = {
 };
 type DashboardState = {
   supports_overview_owner?: boolean;
-  runtime?: Pick<UpdateState, 'installed_version' | 'reload_required' | 'runtime_error' | 'runtime_file'>;
+  runtime?: Pick<UpdateState, 'installed_version' | 'reload_required' | 'runtime_error' | 'runtime_file' | 'tool_loading'>;
   supports_history_previews?: boolean;
   supports_session_detail?: boolean;
   detail_only?: boolean;
@@ -217,7 +217,7 @@ export type { DashboardState, Turn, Session, Executor, CodexSpeed };
 const isWebMode = window.parent === window;
 let demoMode = false;
 
-const newApp = () => new App({ name: 'Codex Monitor', version: '2.8.14' }, {});
+const newApp = () => new App({ name: 'Codex Monitor', version: '2.8.15' }, {});
 let app = isWebMode ? null : newApp();
 let releasePanel: ReturnType<typeof wireUpdates> | undefined;
 
