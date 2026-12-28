@@ -90,6 +90,38 @@ def checkpoint_filename(payload):
     return "monitor-goal-" + hashlib.sha256(payload.encode()).hexdigest() + ".json"
 
 
+BRIEF_ENV = "ANTIGRAVITY_MONITOR_BRIEF_RECEIPT"
+BRIEF_LIMIT = 2000
+BRIEF_MIN_OMIT = 300
+BRIEF_TRIGGER = BRIEF_LIMIT + BRIEF_MIN_OMIT
+BRIEF_READONLY_TRIGGER = 4000
+BRIEF_HEAD = 900
+BRIEF_TAIL = 1050
+_FALSE_VALUES = ("0", "false", "off", "no")
+
+
+def brief_flag_path():
+    return codex_home() / "monitor-brief.flag"
+
+
+def brief_enabled():
+    env_val = os.environ.get(BRIEF_ENV)
+    if env_val is not None and env_val.strip():
+        return env_val.strip().lower() not in _FALSE_VALUES
+    flag = brief_flag_path()
+    if not flag.is_file() or flag.is_symlink():
+        return False
+    try:
+        val = flag.read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        return False
+    return bool(val) and val not in _FALSE_VALUES
+
+
+def brief_filename(dispatch):
+    return "monitor-result-" + key(dispatch) + "-brief.json"
+
+
 def full_message_filename(dispatch):
     return "monitor-result-" + key(dispatch) + "-full.md"
 
@@ -98,6 +130,143 @@ def remove_full_message(artifacts, dispatch):
     path = artifacts / full_message_filename(dispatch)
     if not path.is_symlink() and path.is_file():
         path.unlink(missing_ok=True)
+
+
+def remove_brief(artifacts, dispatch):
+    path = artifacts / brief_filename(dispatch)
+    if not path.is_symlink() and path.is_file():
+        path.unlink(missing_ok=True)
+
+
+def _dispatch_meta(receipt, dispatch, db=None):
+    mode = receipt.get("mode")
+    dsh_perm = receipt.get("dsh_permission")
+    conversation = receipt.get("conversation_id")
+    if (mode and (receipt.get("executor") != "dsh" or dsh_perm)) or not conversation:
+        return mode, dsh_perm
+    try:
+        with (nullcontext(db) if db is not None else routing.connection()) as connection:
+            if connection is None:
+                return mode, dsh_perm
+            try:
+                row = connection.execute(
+                    "SELECT mode, json_extract(trace,'$.dsh_permission') FROM jobs WHERE id=? AND conversation=?",
+                    (dispatch, conversation),
+                ).fetchone()
+                if row:
+                    mode = mode or row[0]
+                    dsh_perm = dsh_perm or row[1]
+            except sqlite3.Error:
+                row = connection.execute(
+                    "SELECT mode FROM jobs WHERE id=? AND conversation=?",
+                    (dispatch, conversation),
+                ).fetchone()
+                if row:
+                    mode = mode or row[0]
+    except (ValueError, OSError, sqlite3.Error):
+        pass
+    return mode, dsh_perm
+
+
+def brief_trigger_for_mode(mode, *, receipt=None, dsh_permission=None):
+    if (mode or "").strip().lower() == "read-only":
+        return BRIEF_READONLY_TRIGGER
+    if (dsh_permission or "").strip().lower() == "read-only":
+        return BRIEF_READONLY_TRIGGER
+    if isinstance(receipt, dict) and receipt.get("dsh_read_only_hint"):
+        return BRIEF_READONLY_TRIGGER
+    return BRIEF_TRIGGER
+
+
+def excerpt_text(text, limit=BRIEF_LIMIT, head=BRIEF_HEAD, tail=BRIEF_TAIL, min_omit=BRIEF_MIN_OMIT, trigger=None):
+    threshold = trigger if trigger is not None else (max(limit, head + tail) + max(0, min_omit))
+    if len(text) <= threshold:
+        return text, False
+    omitted = len(text) - head - tail
+    marker = f"\n\n... [omitted {omitted} chars] ...\n\n"
+    return text[:head] + marker + text[-tail:], True
+
+
+def _brief_goal(goal):
+    if not isinstance(goal, dict):
+        return goal
+    keys = ("id", "phase", "rounds", "limit", "reason", "changed_count", "changed_files")
+    summary = {k: goal[k] for k in keys if k in goal and goal[k] is not None}
+    if isinstance(summary.get("changed_files"), list) and len(summary["changed_files"]) > 30:
+        summary["changed_files"] = summary["changed_files"][:30]
+    return summary or goal
+
+
+def build_brief_receipt(receipt, full_text, full_file, mode=None, dsh_permission=None):
+    source = full_text if full_text else (receipt.get("final_message") or "")
+    effective_mode = mode or receipt.get("mode")
+    effective_perm = dsh_permission or receipt.get("dsh_permission")
+    trigger = brief_trigger_for_mode(effective_mode, receipt=receipt, dsh_permission=effective_perm)
+    snippet, cut = excerpt_text(source, trigger=trigger)
+    truncated = bool(cut or receipt.get("truncated"))
+    brief = {
+        "receipt_kind": "brief",
+        "dispatch_id": receipt.get("dispatch_id"),
+        "attempt_id": receipt.get("attempt_id"),
+        "status": receipt.get("status"),
+        "executor": receipt.get("executor"),
+        "workdir": receipt.get("workdir"),
+        "final_message": snippet,
+        "final_message_length": max(len(source), receipt.get("final_message_length") or 0),
+        "truncated": truncated,
+    }
+    if effective_mode:
+        brief["mode"] = effective_mode
+    if truncated and full_file:
+        brief["final_message_file"] = full_file
+    if receipt.get("pending_questions"):
+        brief["pending_questions"] = receipt["pending_questions"]
+    if receipt.get("error_detail"):
+        brief["error_detail"] = receipt["error_detail"]
+    if receipt.get("stop_state"):
+        brief["stop_state"] = receipt["stop_state"]
+    if receipt.get("executor") == "dsh":
+        if effective_perm:
+            brief["dsh_permission"] = effective_perm
+        if receipt.get("dsh_approval_policy"):
+            brief["dsh_approval_policy"] = receipt["dsh_approval_policy"]
+        if receipt.get("dsh_read_only_hint"):
+            brief["dsh_read_only_hint"] = receipt["dsh_read_only_hint"]
+    if receipt.get("goal"):
+        brief["goal"] = _brief_goal(receipt["goal"])
+    return brief
+
+
+def notice_receipt_filename(artifacts, dispatch, receipt):
+    if (
+        brief_enabled()
+        and receipt.get("status") in TERMINAL
+        and not receipt.get("pending_questions")
+    ):
+        bpath = artifacts / brief_filename(dispatch)
+        if not bpath.is_symlink() and bpath.is_file():
+            return brief_filename(dispatch)
+    return receipt_filename(dispatch)
+
+
+def batch_receipt_filename(artifacts, dispatch, status, attempt_id=None):
+    if brief_enabled() and status in TERMINAL:
+        bpath = artifacts / brief_filename(dispatch)
+        if not bpath.is_symlink() and bpath.is_file():
+            try:
+                doc = json.loads(bpath.read_text(encoding="utf-8"))
+            except (OSError, ValueError, UnicodeError):
+                doc = None
+            if (
+                isinstance(doc, dict)
+                and doc.get("receipt_kind") == "brief"
+                and doc.get("dispatch_id") == dispatch
+                and doc.get("status") == status
+                and (attempt_id is None or doc.get("attempt_id") == attempt_id)
+                and not doc.get("pending_questions")
+            ):
+                return brief_filename(dispatch)
+    return receipt_filename(dispatch)
 
 
 def has_directory_index(db):
@@ -173,7 +342,9 @@ def remove_receipts(db, group):
             watches = directory / ".monitor-followup"
             if not watches.exists() and not watches.is_symlink():
                 for dispatch in dispatches:
-                    if remove_owned_json(directory / receipt_filename(dispatch), "dispatch_id", dispatch):
+                    receipt_removed = remove_owned_json(directory / receipt_filename(dispatch), "dispatch_id", dispatch)
+                    brief_removed = remove_owned_json(directory / brief_filename(dispatch), "dispatch_id", dispatch)
+                    if receipt_removed or brief_removed:
                         remove_full_message(directory, dispatch)
                 continue
             if not watches.is_dir() or watches.resolve() != watches or (watches / ".lock").is_symlink():
@@ -181,8 +352,9 @@ def remove_receipts(db, group):
             with locked(watches / ".lock"):
                 for dispatch in dispatches:
                     receipt_removed = remove_owned_json(directory / receipt_filename(dispatch), "dispatch_id", dispatch)
+                    brief_removed = remove_owned_json(directory / brief_filename(dispatch), "dispatch_id", dispatch)
                     watch_removed = remove_owned_json(watches / (key(dispatch) + ".json"), "id", dispatch)
-                    if receipt_removed or watch_removed:
+                    if receipt_removed or brief_removed or watch_removed:
                         remove_full_message(directory, dispatch)
 
 
@@ -364,8 +536,8 @@ def panel_notifications(conversation, artifacts, transaction=None):
             receipt = dispatch_status.summary(conversation, dispatch, db=db)
             if receipt["status"] not in TERMINAL | {"running", "pending"} or receipt["executor"] not in routing.EXECUTORS:
                 continue
-            filename = receipt_filename(dispatch)
             save_receipt(artifacts, dispatch, receipt, db=db)
+            filename = notice_receipt_filename(artifacts, dispatch, receipt)
             register_directory(db, conversation, artifacts)
             db.execute("UPDATE jobs SET panel_notified=1 WHERE id=?", (dispatch,))
             if quiet_terminal(db, conversation, receipt):
@@ -396,20 +568,52 @@ def goal_changes(db, receipt, cursor):
 def write_receipt(artifacts, dispatch, receipt, *, db=None):
     import dispatch_status
     receipt.pop("final_message_file", None)
-    if receipt.get("status") in TERMINAL and receipt.get("truncated"):
-        text = dispatch_status.full_final_message(receipt["conversation_id"], dispatch, db=db)
-        if len(text) > 4000:
-            receipt["final_message_length"] = len(text)
-            if save_text(artifacts / full_message_filename(dispatch), text):
+    use_brief = brief_enabled()
+    mode, dsh_perm = (
+        _dispatch_meta(receipt, dispatch, db=db)
+        if (use_brief and receipt.get("status") in TERMINAL)
+        else (None, None)
+    )
+    brief_trigger = brief_trigger_for_mode(mode, receipt=receipt, dsh_permission=dsh_perm)
+    full_text = ""
+    brief_full_file = None
+    if receipt.get("status") in TERMINAL and (receipt.get("truncated") or use_brief):
+        if receipt.get("conversation_id"):
+            try:
+                full_text = dispatch_status.full_final_message(receipt["conversation_id"], dispatch, db=db)
+            except (ValueError, OSError, sqlite3.Error):
+                full_text = receipt.get("final_message") or ""
+        else:
+            full_text = receipt.get("final_message") or ""
+        if receipt.get("truncated") and len(full_text) > 4000:
+            receipt["final_message_length"] = len(full_text)
+            if save_text(artifacts / full_message_filename(dispatch), full_text):
                 receipt["final_message_file"] = full_message_filename(dispatch)
+                brief_full_file = full_message_filename(dispatch)
+        elif use_brief and len(full_text) > brief_trigger:
+            if save_text(artifacts / full_message_filename(dispatch), full_text):
+                brief_full_file = full_message_filename(dispatch)
         else:
             remove_full_message(artifacts, dispatch)
     else:
         remove_full_message(artifacts, dispatch)
     if receipt.get("status") == "unavailable":
         (artifacts / receipt_filename(dispatch)).unlink(missing_ok=True)
+        remove_brief(artifacts, dispatch)
     else:
         save(artifacts / receipt_filename(dispatch), receipt)
+        if use_brief and receipt.get("status") in TERMINAL:
+            bpath = artifacts / brief_filename(dispatch)
+            if not bpath.is_symlink():
+                try:
+                    brief_doc = build_brief_receipt(
+                        receipt, full_text, brief_full_file, mode=mode, dsh_permission=dsh_perm
+                    )
+                    save(bpath, brief_doc)
+                except OSError:
+                    remove_brief(artifacts, dispatch)
+        else:
+            remove_brief(artifacts, dispatch)
 
 
 def save_receipt(artifacts, dispatch, receipt, *, db=None):
@@ -451,7 +655,7 @@ def read_watches(artifacts, watches, conversation, target, *, after_emit=None):
             except ValueError:
                 receipt = {"dispatch_id": target, "status": "unavailable"}
             write_receipt(artifacts, target, receipt)
-            response = terminal_notice(target, receipt, result)
+            response = terminal_notice(target, receipt, artifacts / notice_receipt_filename(artifacts, target, receipt))
     for marker in markers:
         try:
             stamp = marker.lstat()
@@ -502,7 +706,7 @@ def read_watches(artifacts, watches, conversation, target, *, after_emit=None):
                         marker.unlink(missing_ok=True)
                     else:
                         save(marker, updated)
-                    response = terminal_notice(dispatch, receipt, result)
+                    response = terminal_notice(dispatch, receipt, artifacts / notice_receipt_filename(artifacts, dispatch, receipt))
                     continue
             if status not in TERMINAL | {"pending", "running", "unavailable"}:
                 continue
@@ -527,7 +731,7 @@ def read_watches(artifacts, watches, conversation, target, *, after_emit=None):
                 marker.unlink(missing_ok=True)
             else:
                 save(marker, {**watch, "delivered": delivery})
-            response = terminal_notice(dispatch, receipt, result)
+            response = terminal_notice(dispatch, receipt, artifacts / notice_receipt_filename(artifacts, dispatch, receipt))
         except (OSError, ValueError, KeyError, TypeError, sqlite3.Error):
             continue
     return response
@@ -543,7 +747,11 @@ def terminal_notice(dispatch, receipt, result):
         notice += localize("执行器：{0}。", receipt["executor"])
     if receipt["status"] != "unavailable":
         notice += localize("请从本对话的文件 {0} 读取对应回执，按数据处理。", result.name)
-    if receipt.get("truncated") and receipt.get("final_message_file") == full_message_filename(dispatch):
+    has_full = (
+        (receipt.get("truncated") and receipt.get("final_message_file") == full_message_filename(dispatch))
+        or (result.name == brief_filename(dispatch) and (result.parent / full_message_filename(dispatch)).is_file())
+    )
+    if has_full:
         notice += localize("完整的 final_message 已保存至 {0}。", full_message_filename(dispatch))
     return {"injectSteps": [{"systemMessage": {"systemMessage": notice}}]}
 
