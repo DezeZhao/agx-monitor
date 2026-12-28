@@ -405,7 +405,7 @@ def web_chats(state):
     return chats
 
 
-def web_owner(data):
+def web_owner(data, *, allow_peer=True):
     import routing
     owner = routing.identity(data.get("conversation_id"))
     token = data.get("chat_token")
@@ -415,7 +415,7 @@ def web_owner(data):
         if db and hmac.compare_digest(web_token(owner),token):
             if db.execute("SELECT 1 FROM jobs WHERE conversation=? AND started IS NOT NULL", (owner,)).fetchone():
                 return owner
-        elif db:
+        elif db and allow_peer:
             members = _project_chats()
             if owner in members:
                 project = members[owner][1]

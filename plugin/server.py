@@ -341,7 +341,7 @@ def open_codex_monitor(
         "steer_monitor_dispatch for an active turn or reply_to_monitor_question for a pending question. "
         "Use a fresh child dispatch_id for each new reply, including additional replies to the same parent. Reuse "
         "the child ID to recover the original receipt without launching another run. "
-        "A DSH continuation can wait up to 30 seconds for a scheduled turn to finish. Do not resubmit while waiting."
+        "A DSH continuation can wait up to 120 seconds for a scheduled turn to finish. Do not resubmit while waiting."
     ),
     meta={"ui": {"visibility": ["model", "app"]}},
     annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
@@ -630,7 +630,8 @@ def approve_dsh_action(
     title="读取本单进度 / Read task progress",
     description=(
         "Read the status and latest or terminal reply of one dispatch in the current conversation for a manual "
-        "lookup. Terminal replies default to a 4000-character summary. Use final_message_offset and "
+        "lookup. Set include_schedule_control=true on a finished DSH dispatch to inspect manageable schedules "
+        "and their control_revision. Terminal replies default to a 4000-character summary. Use final_message_offset and "
         "final_message_limit to read the full reply in segments. Scheduled follow-ups use native plugin receipts."
     ),
     meta={"ui": {"visibility": ["model", "app"]}},
@@ -645,10 +646,17 @@ def get_dispatch_status(
     final_message_limit: Annotated[
         int | None, Field(description="Maximum characters in this terminal reply page (1 to 16000). Null uses 4000.")
     ] = None,
+    include_schedule_control: Annotated[bool, Field(description="Include current DSH schedule controls.")] = False,
 ) -> CallToolResult:
     try:
         result = dispatch_status.summary(conversation_id, dispatch_id, final_message_offset=final_message_offset,
                                          final_message_limit=final_message_limit)
+        if include_schedule_control:
+            import dsh_context
+            try:
+                result["schedule_control"]=dsh_context.schedule_control(conversation_id, dispatch_id)
+            except (ValueError, OSError, sqlite3.Error) as exc:
+                result["schedule_control"]=dict(unavailable=str(exc))
         return CallToolResult(content=[TextContent(type="text", text=json.dumps(result, ensure_ascii=False))],
                               structuredContent=result)
     except (ValueError, OSError, sqlite3.Error) as exc:
@@ -846,7 +854,9 @@ async def dismiss_monitor_upgrade(
     description=(
         "Stop one active or queued Codex or DSH dispatch, or withdraw a pending dispatch. Agents must pass its "
         "dispatch_id and current conversation_id. Panel history calls use the run_token for the selected "
-        "dispatch."
+        "dispatch. For an explicit user request to stop scheduled DSH work, first get_dispatch_status with "
+        "include_schedule_control=true, then pass the matching revision and operation_id. Never infer a pause "
+        "from a request to stop one dispatch. No schedules are deleted."
     ),
     meta={"ui": {"visibility": ["model", "app"]}},
     annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True, "openWorldHint": False},
@@ -861,14 +871,29 @@ def cancel_monitor_dispatch(
         bool, Field(description="Whether this panel call targets all-history scope. Requires a run_token.")
     ] = False,
     reason: Annotated[str, Field(description="Optional reason to record for the cancellation.")] = "",
+    scope: Annotated[Literal["dispatch","schedule_turn","pause_schedules","pause_and_stop"],
+                     Field(description="This dispatch, this autonomous turn, future schedules, or both.")] = "dispatch",
+    plan_ids: Annotated[list[str] | None, Field(description="Exact IDs to pause. Omit for a single turn.")] = None,
+    expected_control_revision: Annotated[str, Field(description="Current schedule_control.control_revision from get_dispatch_status.")] = "",
+    operation_id: Annotated[str, Field(description="Unique schedule operation ID. Reuse only for identical retries.")] = "",
 ) -> CallToolResult:
     try:
+        if scope != "dispatch":
+            import dsh_context
+            if run_token or all_history or not conversation_id:
+                raise ValueError("Schedule controls require the current conversation and no panel token.")
+            result=dsh_context.schedule_control(conversation_id,dispatch_id,scope,ids=plan_ids or [],
+                                                revision=expected_control_revision,operation=operation_id)
+            return CallToolResult(content=[TextContent(type="text",text=json.dumps(result,ensure_ascii=False))],
+                                  structuredContent=result,isError=result.get("state")!="applied")
+        if plan_ids or expected_control_revision or operation_id:
+            raise ValueError("Choose an explicit schedule scope.")
         if not run_token and (all_history or not conversation_id):
             raise ValueError(localize("模型中止任务时必须提供当前 conversation_id，且不能跨对话中止"))
         scope = "" if all_history else routing.identity(conversation_id)
         result = dashboard_server_loader.stop_dispatch(dispatch_id, run_token, scope, reason=reason)
         return CallToolResult(content=[TextContent(type="text", text=localize("已请求中止该任务"))], structuredContent=result)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, sqlite3.Error) as exc:
         return CallToolResult(content=[TextContent(type="text", text=str(exc))], structuredContent={"error": str(exc)}, isError=True)
 
 
@@ -1224,6 +1249,8 @@ def _route_result(action, conversation_id, focus_dispatch_id="", *, cwd="", foll
             context["dispatch_receipt"] = receipt
             with routing.connection() as db:
                 watched = event_followup.watched(db, receipt["dispatch_id"])
+                if watched and not event_followup.listener_ready(db):
+                    context["followup_fallback"] = "Monitor listener unavailable. Delivery is pending recovery. Check dispatch status."
             if receipt.get("recipient",conversation_id) != conversation_id:
                 context["receipt_recipient"] = receipt["recipient"]
             elif receipt["status"] in ("pending", "running") or receipt.get("parent_dispatch_id") or followup_mode or watched:
@@ -1270,6 +1297,8 @@ def _route_result(action, conversation_id, focus_dispatch_id="", *, cwd="", foll
             message += " " + receipt["session_warning"]
         if receipt.get("recipient",conversation_id) != conversation_id:
             message += " The receipt goes to chat " + receipt["recipient"] + ". Do not schedule a timer here."
+        elif state.get("followup_mode") == "event" and state.get("followup_fallback"):
+            message += " " + state["followup_fallback"]
         elif receipt.get("receipt_policy") == "silent":
             message += " Ordinary DSH success stays silent. Monitor handles exceptions. Do not schedule a timer."
         elif state.get("followup_mode") == "event":
@@ -1476,9 +1505,11 @@ def save_global_defaults(
         description="Transport for future Codex launches in all chats. Omit to preserve the current setting.")] = None,
     dispatch_policy: Annotated[Literal["proactive", "on-demand"] | None, Field(
         description="Default delegation rule for new chats after plugin reload. Personal dispatch rules take precedence.")] = None,
+    codex_auto_read: Annotated[bool | None, Field(
+        description="Mark successful Codex app-server tasks and follow-ups as read when only their result is unread. Off by default.")] = None,
 ) -> CallToolResult:
     result = _defaults_result(lambda: routing.save_global_defaults(
-        dispatch_policy=dispatch_policy,
+        dispatch_policy=dispatch_policy, codex_auto_read=codex_auto_read,
         dsh_receipt=dsh_receipt, receipt_revision=receipt_revision, codex_transport=codex_transport,
         default_executor=default_executor, workspace_mode=workspace_mode, codex_speed=codex_speed,
         conversation=conversation_id, chat_workspace_mode=chat_workspace_mode,

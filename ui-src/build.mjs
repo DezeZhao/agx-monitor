@@ -1248,6 +1248,13 @@ ${dshLicense}
           </div>
           <small class="model-note">所有对话的新派单和续派都会使用此模式。默认用 app-server，若服务商仅支持命令行，可选 exec。exec 不支持运行中插话。</small>
         </section>
+        <section id="defaults-auto-read" class="model-section" aria-labelledby="auto-read-label" hidden>
+          <button type="button" id="codex-auto-read" class="model-field-heading fast-switch" role="switch" aria-checked="false" aria-labelledby="auto-read-label" aria-describedby="auto-read-note">
+            <span id="auto-read-label">Codex 派单成功后自动标为已读</span>
+            <span class="fast-track" aria-hidden="true"><span class="fast-thumb"></span></span>
+          </button>
+          <small class="model-note" id="auto-read-note">仅对 app-server 的新派单和续派生效。保留已有未读消息和手动标记。</small>
+        </section>
         <section id="defaults-receipts" class="model-section" aria-labelledby="defaults-receipt-label" hidden>
           <div class="model-field-heading"><span id="defaults-receipt-label">DSH 全局默认回执</span></div>
           <div class="defaults-seg" role="group" aria-labelledby="defaults-receipt-label">

@@ -2,7 +2,7 @@
 
 [简体中文](./README.md) · **English** · [🎮 Live Interactive Demo (No Install)](https://lyl101010.github.io/antigravity-codex-monitor/?lang=en)
 
-[![Version](https://img.shields.io/badge/version-2.8.13--dev-3D6470.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.8.14--dev-3D6470.svg)](CHANGELOG.md)
 [![GitHub stars](https://img.shields.io/github/stars/Lyl101010/antigravity-codex-monitor?style=flat-square)](https://github.com/Lyl101010/antigravity-codex-monitor/stargazers)
 [![Antigravity](https://img.shields.io/badge/Antigravity-2.x%20MCP%20App-C96442.svg)](#quick-install-new-users)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-4B5563.svg)](#quick-install-new-users)
@@ -30,7 +30,17 @@ During a task, the panel reads local state about every 0.8 seconds. When idle, i
 
 ---
 
-## v2.8.13 development preview (unreleased)
+## v2.8.14 development preview (unreleased)
+
+For [#124](https://github.com/Lyl101010/antigravity-codex-monitor/issues/124), stopping a DSH dispatch now covers the subagents it started, even after the parent turn ends. If the panel says “Stop unconfirmed”, check the original DSH host before allowing another writer to take over.
+
+After the initial dispatch finishes, ask the same chat to stop just the current scheduled turn, pause specific schedules, or do both. Stopping one turn keeps the next occurrence. If a turn includes other schedules or user input, pause individual schedules separately. All three actions keep the schedule records.
+
+While the host is running, the receipt service can restart a stalled listener. It sends to different chats concurrently and keeps each chat in order. It checks the host journal before retrying an uncertain send. A continuation waits up to 120 seconds and preserves unrecognized inbox messages. After upgrading, reload Monitor and any open DSH desktop bridge. Restart the resident SDK when its work finishes.
+
+[#125](https://github.com/Lyl101010/antigravity-codex-monitor/issues/125) adds **Mark successful Codex tasks as read** under **New chat defaults**. It is off by default. After you enable it and save, it applies to subsequent `app-server` tasks and follow-ups in all chats. Monitor marks a thread as read only when the current successful result is its sole unread item. It preserves earlier unread results, manual unread marks, and alerts for failed or interrupted tasks. The setting has no effect in `exec` mode or on unsupported CLIs.
+
+## v2.8.13
 
 Open the panel title to switch between this chat and all history. History groups tasks by project and managing chat. Select a task to load its details. The subagent control stays at the bottom, with read-only records after completion.
 
@@ -144,7 +154,7 @@ Choose **Resume a native session** in the panel menu, or use `list_dsh_sessions`
 
 Explicitly selected, Monitor-bound DSH sessions can resume across projects after verification of the native ID and working directory. First imports, Codex and session discovery retain their existing project checks. In projects without a linked folder, a new chat can resume a session after Monitor verifies both chats’ project IDs and the native session’s working directory. The standalone browser panel also lets you select a chat in the same project that has never dispatched a task. The header shows the current owner. When replying across chats, choose whether to switch or keep ownership in the panel. On both `open_codex_monitor` and `continue_monitor_dispatch`, `ownership` defaults to `switch` for delivery of this receipt and future notifications to the sending chat. Use `keep` to continue on behalf of the current owner. Earlier receipts and queued notices retain their recipients. Granting access in the new chat leaves queued notices intact. Revoking the original permission stops their delivery.
 
-The panel shows chat titles with short IDs. Hover for full IDs. If a scheduled turn is active, a normal DSH continuation waits up to 30 seconds in the same session. A timeout reports that no input was submitted. Check history before retrying an uncertain submission.
+The panel shows chat titles with short IDs. Hover for full IDs. If a scheduled turn is active, a normal DSH continuation waits up to 120 seconds in the same session. A timeout reports that no input was submitted. Check history before retrying an uncertain submission.
 
 ### Personal dispatch rules
 
@@ -394,6 +404,10 @@ In the reporting chat, you can specify the task, recipient and reporting conditi
 When replying to the sender, set `related` to the original item's `id` in `notices`. Two reviews in one batch can both receive “Approved” without losing either reply. Repeated replies to the same item are still grouped by text or `dedupe_key`. Omit `related` for a new message.
 
 Describe schedules in natural language with the timezone and stop conditions. Correct definite input errors using the returned reason. Check uncertain results under Sessions and schedules before retrying. Desktop and the resident SDK use separate stores. The surviving host can resume `this_session` after the owner exits. Independent targets stay on the creating host. Use `new_once` to reuse one new session and `new` for a fresh session each time. Silent scheduled turns remain visible in the original dispatch. Reload Monitor, the event sidecar and the desktop bridge after upgrading. Confirm conversion of legacy checks only after the old host stops them. The SDK requires DSH authentication, native schedules and Node SQLite.
+
+In the standalone browser panel, open **⋯ → Schedules** on a task. The toolbar opens schedules for the selected task. In All history, each task menu stays linked to that row’s chat. Check the chat and session IDs before pausing, resuming, editing or deleting a schedule. You can also grant or revoke reports for one schedule, review an unconfirmed creation or convert a legacy schedule. Changes require local confirmation. Tasks without a linked chat have no schedule menu.
+
+**Pause and stop current run** pauses one schedule and ends its current run. Resuming restores future runs. When several schedules share a run, you can pause a schedule and leave that run in progress. If the outcome is unclear, refresh and check both the schedule and the run.
 
 When a schedule wakes the same DSH session after the original dispatch ends, choose **Stop current run** in the task details or the three-dot menu and confirm. Future runs stay scheduled, and the original dispatch status and receipt stay intact. Monitor hides the action when the turn also includes user input or the active run cannot be verified. If the next run starts before you confirm, refresh and check the active run again.
 

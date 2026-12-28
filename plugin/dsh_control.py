@@ -5,6 +5,7 @@ from pathlib import Path
 import select
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import threading
@@ -189,6 +190,63 @@ def watch(child, flag):
         watcher.join()
     if errors:
         raise errors[0]
+
+
+def bridge_stop(job, trace, *, query=False):
+    """Address only the bridge that accepted this exact attempt. Never launch a host."""
+    import dsh_native
+    import dsh_automation
+    target = trace.get("dsh_host") or {}
+    if not target.get("stop") or not target.get("instance"):
+        return "unsupported"
+    try:
+        with dsh_automation.ledger() as db:
+            if db and db.execute("SELECT 1 FROM sqlite_master WHERE name='dispatch_outcomes'").fetchone():
+                saved = db.execute("""SELECT state FROM dispatch_outcomes WHERE request=? AND instance=?
+                    AND owner=? AND dispatch=? AND attempt=? AND (sid='' OR ?='' OR sid=?)""",
+                    (trace["dsh_request"],target["instance"],job["conversation"],job["id"],job["attempt_id"],
+                     trace.get("session_id",""),trace.get("session_id",""))).fetchone()
+                if saved and saved[0] in ("completed","failed","aborted","withdrawn"):
+                    return saved[0]
+        host = dsh_automation.sdk_descriptor() if target["role"] == "sdk" else dsh_native.descriptor()
+        if (not host or host.get("instance") != target["instance"] or host.get("role") != target["role"]
+                or host.get("dispatchStop") != 1):
+            return "offline"
+        request = dict(action="dispatchStopStatus" if query else "stopDispatch", host=host,
+                       instance=target["instance"], request=trace["dsh_request"], dispatch=job["id"],
+                       allowWithdraw=not trace.get("prompt_received") and trace.get("dsh_delivery")!="accepted",
+                       owner=job["conversation"], attempt=job["attempt_id"], sid=trace.get("session_id", ""))
+        rows = list(dsh_native.desktop_rows(request, timeout=2))
+        if rows and rows[-1].get("ok"):
+            return next((r["data"]["state"] for r in rows if r.get("type") == "result"), "unknown")
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, sqlite3.Error):
+        pass
+    return "unknown"
+
+
+def verify_stop(job, trace, timeout=5):
+    deadline = time.monotonic() + timeout
+    state = bridge_stop(job, trace)
+    while state == "stopping" and time.monotonic() < deadline:
+        time.sleep(.15)
+        state = bridge_stop(job, trace, query=True)
+    if state == "stopping":
+        state = "unknown"  # The host has not proven quiescence within the probe budget.
+    if state == "withdrawn":
+        trace["dsh_delivery"] = "rejected"
+    trace["dsh_stop"] = state
+    return state
+
+
+def record_pending(db, did, attempt, state, stamp):
+    db.execute("""CREATE TABLE IF NOT EXISTS dsh_stop_pending (
+        dispatch TEXT REFERENCES jobs(id) ON DELETE CASCADE, attempt TEXT, state TEXT,
+        created INTEGER, checked INTEGER, PRIMARY KEY(dispatch,attempt))""")
+    if db.execute("SELECT 1 FROM sqlite_master WHERE name='event_watches'").fetchone():
+        db.execute("UPDATE event_watches SET dirty=1 WHERE dispatch=?",(did,))
+    db.execute("""INSERT INTO dsh_stop_pending VALUES (?,?,?,?,?)
+        ON CONFLICT(dispatch,attempt) DO UPDATE SET state=excluded.state,checked=excluded.checked""",
+               (did, attempt, state, stamp, stamp))
 
 
 if __name__ == "__main__":

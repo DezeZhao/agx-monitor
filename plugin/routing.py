@@ -45,7 +45,8 @@ This panel preference overrides Monitor's proactive dispatch advice. Follow expl
 Handle routine tasks directly, including coding, scripts, tests and reviews. Start a new Monitor task only when the user explicitly asks Codex or DSH (DeepSeek Harness) to do it. A mention of a product in a question or a file is not a request to delegate. Continue handling existing dispatches, receipts and user-requested follow-ups normally.
 """
 TRANSPORT_ENV = "ANTIGRAVITY_MONITOR_CODEX_TRANSPORT"
-SCHEMA_VERSION = 21
+AUTO_READ_ENV = "ANTIGRAVITY_MONITOR_CODEX_AUTO_READ"
+SCHEMA_VERSION = 22
 
 
 def now_ms():
@@ -348,6 +349,10 @@ def _ensure_schema(db):
         if "codex_transport" not in {row["name"] for row in db.execute("PRAGMA table_info(global_defaults)")}:
             db.execute("ALTER TABLE global_defaults ADD COLUMN codex_transport TEXT")
         db.execute("PRAGMA user_version=21")
+    if db.execute("PRAGMA user_version").fetchone()[0] < 22:
+        if "codex_auto_read" not in {row["name"] for row in db.execute("PRAGMA table_info(global_defaults)")}:
+            db.execute("ALTER TABLE global_defaults ADD COLUMN codex_auto_read INTEGER NOT NULL DEFAULT 0")
+        db.execute("PRAGMA user_version=22")
     db.execute("CREATE INDEX IF NOT EXISTS job_scope ON jobs(conversation,status,created)")
     _session_indexes(db)
 
@@ -729,6 +734,13 @@ def codex_transport(db):
     return "exec" if os.environ.get(TRANSPORT_ENV) == "exec" else "app-server"
 
 
+def codex_auto_read(db):
+    if db is None or db.execute("PRAGMA user_version").fetchone()[0] < 22:
+        return False
+    row = db.execute("SELECT codex_auto_read FROM global_defaults WHERE id=1").fetchone()
+    return row is not None and row[0] == 1
+
+
 def global_defaults(db):
     if db is None or db.execute("PRAGMA user_version").fetchone()[0] < 17:
         return "ask", "worktree"
@@ -1002,10 +1014,12 @@ def start_job(db, job_id, executor, *, retry=False, handing_off="", panel_receip
             launch["preserve_workdir"] = True
     plan = claim_job_resources(db, launch,
                                previous_plan, handing_off=handing_off, parallel_write=True)
-    # Snapshot the transport for this attempt before the worker waits for the commit.
+    # Snapshot Codex preferences for this attempt before the worker waits for the commit.
     worker_env = codex_environment()
     if executor == "codex":
         worker_env[TRANSPORT_ENV] = codex_transport(db)
+        if worker_env[TRANSPORT_ENV] == "app-server" and codex_auto_read(db):
+            worker_env[AUTO_READ_ENV] = "1"
     # The worker obtains its row after this write transaction commits.
     worker = subprocess.Popen([sys.executable, str(ROOT / "dispatch_worker.py"), job_id, attempt],
                      env=worker_env,
@@ -1505,6 +1519,8 @@ def _continue_reply(db, reply):
         if not descendant:
             raise ValueError(localize("原生会话已由其他任务接续，无法转交这条回答"))
         if head["status"] == "running":
+            if db.execute("SELECT cancel_requested FROM jobs WHERE id=?", (head["id"],)).fetchone()[0]:
+                raise ValueError(localize("任务已中止，回答未送达"))
             db.execute("INSERT OR REPLACE INTO queued_answers VALUES (?,?)", (reply["reply_id"], head["id"]))
             db.execute("UPDATE questions SET state='answering',revision=revision+1 WHERE dispatch_id=? AND question_id=?",
                        (parent, reply["question_id"]))
@@ -1545,6 +1561,8 @@ def submit_question_reply(conversation, dispatch_id, question_id, reply_id, answ
                 raise ValueError(localize("reply_id 已用于不同的问题或答案"))
             return _reply_receipt(old)
         job = _question_job(db, conversation, dispatch_id, question["attempt_id"])
+        if job["cancel_requested"]:
+            raise ValueError(localize("任务已中止，回答未送达"))
         if expected_question_revision is not None and expected_question_revision != question["revision"]:
             raise ParentRevisionError(localize("问题版本已更新，请刷新后重试"))
         if question["state"] != "open":
@@ -1604,14 +1622,14 @@ def submit_question_reply(conversation, dispatch_id, question_id, reply_id, answ
 def claim_pending_reply(dispatch_id, attempt_id, question_id=None):
     query = """SELECT r.* FROM question_replies r JOIN jobs j ON j.id=r.dispatch_id
             WHERE r.dispatch_id=? AND r.attempt_id=? AND r.attempt_id=coalesce(j.attempt_id,'') AND j.status='running'
-            AND r.state='accepted' AND NOT EXISTS (SELECT 1 FROM queued_answers a WHERE a.reply_id=r.reply_id)
+            AND j.cancel_requested=0 AND r.state='accepted' AND NOT EXISTS (SELECT 1 FROM queued_answers a WHERE a.reply_id=r.reply_id)
             AND (? IS NULL OR question_id=?) ORDER BY r.created_ms,r.rowid LIMIT 1"""
     args = (dispatch_id, attempt_id, question_id, question_id)
     with connection() as db:
         if db is None:
             return None
-        # Older installations may not have queued_answers until the write-side migration.
-        if db.execute("PRAGMA user_version").fetchone()[0] >= 10 and db.execute(query, args).fetchone() is None:
+        # Older installations need the write-side migration before checking cancellation.
+        if db.execute("PRAGMA user_version").fetchone()[0] >= 15 and db.execute(query, args).fetchone() is None:
             return None
     # Recheck under the write lock: concurrent consumers must never claim twice.
     with connection(True) as db:
@@ -1664,7 +1682,9 @@ def mark_reply_fallback_continue(reply_id):
         reply = _get_reply(db, reply_id)
         if reply["state"] == "continued":
             return _reply_receipt(reply)
-        _question_job(db, reply["conversation_id"], reply["dispatch_id"], reply["attempt_id"])
+        job = _question_job(db, reply["conversation_id"], reply["dispatch_id"], reply["attempt_id"])
+        if job["cancel_requested"]:
+            raise ValueError(localize("任务已中止，回答未送达"))
         kind = db.execute("SELECT kind FROM questions WHERE dispatch_id=? AND question_id=?",
                           (reply["dispatch_id"], reply["question_id"])).fetchone()[0]
         if kind == "approval" or reply["state"] not in ("accepted", "claimed"):
@@ -1681,7 +1701,7 @@ def _close_open_questions(db, job, keep_text_for_continue):
     for q in db.execute("SELECT * FROM questions WHERE dispatch_id=? AND attempt_id=? AND state='open'",
                         (job["id"], job["attempt_id"] or "")).fetchall():
         key = (job["id"], q["question_id"])
-        if can_continue and keep_text_for_continue and q["kind"] != "approval":
+        if can_continue and keep_text_for_continue and not job["cancel_requested"] and q["kind"] != "approval":
             if q["reply_route"] == "continue_session":
                 continue
             # Keep the form revision valid while the user is typing. Only its transport changed.
@@ -1706,13 +1726,16 @@ def update_forwarded_answer(db, job, *, delivered=False):
         db.execute("UPDATE questions SET state='delivered',revision=revision+1 WHERE dispatch_id=? AND question_id=?", (parent, qid))
     else:
         attempted = bool(json.loads(job["trace"]).get("sending_prompt"))
-        state = "uncertain" if attempted else "failed"
-        reason = localize("续跑已结束，执行器未确认接收") if attempted else localize("续跑在转交答案前结束，可重新提交")
-        db.execute("UPDATE question_replies SET state=?,error_message=?,updated_ms=? WHERE reply_id=?",
-                   (state, reason, stamp, forwarded["reply_id"]))
-        if not attempted:
-            db.execute("UPDATE questions SET state='open',resolved_ms=NULL,revision=revision+1 WHERE dispatch_id=? AND question_id=?", (parent, qid))
-            db.execute("UPDATE question_notifications SET state='pending',notified_ms=NULL WHERE dispatch_id=? AND question_id=?", (parent, qid))
+        if not attempted and job["cancel_requested"]:
+            _close_cancelled_answer(db, forwarded)
+        else:
+            state = "uncertain" if attempted else "failed"
+            reason = localize("续跑已结束，执行器未确认接收") if attempted else localize("续跑在转交答案前结束，可重新提交")
+            db.execute("UPDATE question_replies SET state=?,error_message=?,updated_ms=? WHERE reply_id=?",
+                       (state, reason, stamp, forwarded["reply_id"]))
+            if not attempted:
+                db.execute("UPDATE questions SET state='open',resolved_ms=NULL,revision=revision+1 WHERE dispatch_id=? AND question_id=?", (parent, qid))
+                db.execute("UPDATE question_notifications SET state='pending',notified_ms=NULL WHERE dispatch_id=? AND question_id=?", (parent, qid))
     _touch_interaction(db, parent)
 
 
@@ -1734,6 +1757,18 @@ def _steer_fallback_overrides(db, job):
     return overrides
 
 
+def _close_cancelled_answer(db, reply):
+    """A user stop also withdraws answers waiting behind this attempt."""
+    stamp = now_ms()
+    key = (reply["dispatch_id"], reply["question_id"])
+    db.execute("UPDATE question_replies SET state='failed',error_message=?,updated_ms=? WHERE reply_id=?",
+               (localize("任务已中止，回答未送达"), stamp, reply["reply_id"]))
+    db.execute("""UPDATE questions SET state='closed',resolved_ms=?,revision=revision+1
+                  WHERE dispatch_id=? AND question_id=? AND state IN ('answering','continued')""", (stamp,*key))
+    db.execute("""UPDATE question_notifications SET state='dismissed'
+                  WHERE dispatch_id=? AND question_id=? AND state='pending'""", key)
+
+
 def finish_question_attempt(db, dispatch_id, attempt_id):
     job = db.execute("SELECT * FROM jobs WHERE id=? AND attempt_id IS ?", (dispatch_id, attempt_id)).fetchone()
     if not job:
@@ -1748,6 +1783,10 @@ def finish_question_attempt(db, dispatch_id, attempt_id):
         rid = queued[0]
         reply = _get_reply(db, rid)
         db.execute("DELETE FROM queued_answers WHERE reply_id=?", (rid,))
+        if job["cancel_requested"]:
+            _close_cancelled_answer(db, reply)
+            _touch_interaction(db, reply["dispatch_id"])
+            continue
         db.execute("SAVEPOINT forward_answer")
         try:
             _continue_reply(db, reply)
@@ -1766,7 +1805,7 @@ def finish_question_attempt(db, dispatch_id, attempt_id):
     for reply in replies:
         uncertain = reply["state"] == "claimed"
         reason = localize("连接已关闭，送达情况未知") if uncertain else localize("原生审批请求已失效")
-        if not uncertain and job["status"] == "aborted":
+        if not uncertain and (job["status"] == "aborted" or job["cancel_requested"]):
             reason = localize("任务已中止，回答未送达")
         elif not uncertain and reply["kind"] != "approval":
             db.execute("SAVEPOINT fallback")
@@ -1794,7 +1833,7 @@ def finish_question_attempt(db, dispatch_id, attempt_id):
                            (localize("连接已关闭，插队送达情况未知"), now_ms(), steer["steer_id"]))
                 _touch_interaction(db, dispatch_id)
                 continue
-            if steer["fallback"] == "continue" and job["status"] != "aborted":
+            if steer["fallback"] == "continue" and job["status"] != "aborted" and not job["cancel_requested"]:
                 child = "steer-" + uuid.uuid5(uuid.NAMESPACE_URL, "antigravity-monitor/steer/" + steer["steer_id"]).hex
                 db.execute("SAVEPOINT fallback_steer")
                 try:
@@ -1854,6 +1893,8 @@ def submit_steer(conversation, dispatch_id, steer_id, message, *, delivery_mode=
         if job["status"] == "pending":
             raise ValueError(localize("该派单尚未启动，无法插队"))
         stamp = now_ms()
+        if job["status"] == "running" and job["cancel_requested"]:
+            raise ValueError(localize("任务正在中止，无法插话"))
         if job["status"] == "running":
             db.execute("""INSERT INTO dispatch_steers (steer_id,conversation_id,dispatch_id,attempt_id,
                 message,delivery_mode,fallback,origin,state,created_ms,updated_ms)
@@ -1881,7 +1922,7 @@ def submit_steer(conversation, dispatch_id, steer_id, message, *, delivery_mode=
 def claim_pending_steer(dispatch_id, attempt_id):
     query = """SELECT s.*,s.rowid AS sequence FROM dispatch_steers s JOIN jobs j ON j.id=s.dispatch_id
             WHERE s.dispatch_id=? AND s.attempt_id=? AND s.attempt_id=coalesce(j.attempt_id,'')
-            AND j.status='running' AND s.state='accepted'
+            AND j.status='running' AND j.cancel_requested=0 AND s.state='accepted'
             ORDER BY (s.steer_id GLOB 'peer-*'), s.rowid LIMIT 1"""
     args = (dispatch_id, attempt_id or "")
     with connection() as db:
@@ -1934,7 +1975,9 @@ def mark_steer_fallback_continue(steer_id):
             raise ValueError(localize("找不到该插队回执"))
         if row["state"] == "continued":
             return _steer_receipt(row)
-        if row["state"] not in ("accepted", "claimed"):
+        if row["state"] not in ("accepted", "claimed") or not db.execute(
+                """SELECT 1 FROM jobs WHERE id=? AND coalesce(attempt_id,'')=? AND cancel_requested=0""",
+                (row["dispatch_id"], row["attempt_id"])).fetchone():
             raise ValueError(localize("该插队指令无法续跑"))
         child = "steer-" + uuid.uuid5(uuid.NAMESPACE_URL, "antigravity-monitor/steer/" + steer_id).hex
         _continue_dispatch_in_tx(db, row["conversation_id"], row["dispatch_id"], child, row["message"],
@@ -2369,7 +2412,8 @@ def save_workspace_mode(conversation, workspace_mode, *, external=None, migrate=
 
 def save_global_defaults(*, default_executor=None, workspace_mode=None, codex_speed=None,
                          conversation="", chat_workspace_mode=None, dsh_defaults=None, chat_dsh=None,
-                         dsh_receipt=None, receipt_revision=None, codex_transport=None, dispatch_policy=None):
+                         dsh_receipt=None, receipt_revision=None, codex_transport=None, codex_auto_read=None,
+                         dispatch_policy=None):
     if conversation or chat_workspace_mode is not None or chat_dsh is not None:
         identity(conversation)
     if default_executor is not None and default_executor not in DEFAULT_EXECUTORS:
@@ -2382,6 +2426,8 @@ def save_global_defaults(*, default_executor=None, workspace_mode=None, codex_sp
         raise ValueError(localize("请选择随配置、标准或 Fast"))
     if codex_transport is not None and codex_transport not in CODEX_TRANSPORTS:
         raise ValueError(localize("Codex 传输模式须为 app-server 或 exec"))
+    if codex_auto_read is not None and not isinstance(codex_auto_read, bool):
+        raise ValueError(localize("无效的 Codex 自动已读设置"))
     if dsh_receipt is not None:
         import dsh_receipts
         if dsh_receipt not in ('normal','silent') or type(receipt_revision) is not int:
@@ -2408,6 +2454,8 @@ def save_global_defaults(*, default_executor=None, workspace_mode=None, codex_sp
         db.execute("INSERT OR IGNORE INTO global_defaults(id) VALUES (1)")
         if codex_transport is not None:
             db.execute("UPDATE global_defaults SET codex_transport=? WHERE id=1", (codex_transport,))
+        if codex_auto_read is not None:
+            db.execute("UPDATE global_defaults SET codex_auto_read=? WHERE id=1", (int(codex_auto_read),))
         if default_executor is not None:
             db.execute("UPDATE global_defaults SET default_executor=? WHERE id=1", (default_executor,))
         if workspace_mode is not None:
@@ -2495,6 +2543,7 @@ def context_with_cli(conversation):
         dsh_policy, dsh_model, dsh_effort, dsh_allow_subagents = dsh or ("inherit_only", None, None, 1)
         default_exec, default_ws_mode = global_defaults(db)
         transport = codex_transport(db)
+        auto_read = codex_auto_read(db)
         ws_mode = conversation_workspace_mode(db, conversation) if conversation else default_ws_mode
         import dispatch_workspace as workspace
         location = workspace.workspace_location(db, conversation) if conversation else None
@@ -2577,6 +2626,7 @@ def context_with_cli(conversation):
                                 "dispatch_policy": dispatch_policy(),
                                 "has_personal_rule": (ROOT / install_recovery.PERSONAL).is_file(),
                                 "codex_transport": transport,
+                                "codex_auto_read": auto_read,
                                 "dsh_receipt":receipt_defaults['global_policy'],
                                 "receipt_revision":receipt_defaults['global_revision'],
                                 "codex": global_codex, "dsh": global_dsh},
@@ -2596,11 +2646,25 @@ def reap_interrupted(conversation=""):
         if conversation:
             where += " AND conversation=?"
             args.append(conversation)
-        active = db.execute(f"SELECT id,trace,{attempt} AS attempt_id FROM jobs WHERE {where}", args).fetchall()
+        active = db.execute(f"SELECT id,trace,conversation,{attempt} AS attempt_id FROM jobs WHERE {where}", args).fetchall()
     for row in active:
         trace = json.loads(row["trace"])
         pid = trace.get("worker") or trace.get("launch_pid")
         if pid and not worker_alive(pid):
+            outcome = "aborted"
+            if trace.get("dsh_host") and trace.get("sending_prompt") and row["attempt_id"]:
+                import dsh_control
+                state = dsh_control.verify_stop(row, trace, timeout=0)
+                if state not in ("completed","failed","withdrawn","aborted"):
+                    with connection(True) as db:
+                        stamp = now_ms()
+                        if db.execute("""UPDATE jobs SET updated=?,cancel_requested=1,trace=?
+                                WHERE id=? AND attempt_id=? AND status='running' AND trace=?""",
+                                (stamp,json.dumps(trace,ensure_ascii=False),row["id"],row["attempt_id"],row["trace"])).rowcount:
+                            dsh_control.record_pending(db,row["id"],row["attempt_id"],state,stamp)
+                    continue
+                if state in ("completed","failed"):
+                    outcome = state
             if trace.get("goal", {}).get("phase") == "active":
                 trace["goal"]["phase"] = "interrupted"
             for event in trace.get("events", []):
@@ -2608,10 +2672,12 @@ def reap_interrupted(conversation=""):
                     event["phase"] = "interrupted"
             with connection(True) as db:
                 stamp = now_ms()
-                updated = db.execute("""UPDATE jobs SET status='aborted',updated=?,ended_ms=?,trace=?
+                updated = db.execute("""UPDATE jobs SET status=?,updated=?,ended_ms=?,trace=?
                     WHERE id=? AND attempt_id IS ? AND status='running' AND trace=?""",
-                    (stamp, stamp, json.dumps(trace, ensure_ascii=False), row["id"], row["attempt_id"], row["trace"]))
+                    (outcome, stamp, stamp, json.dumps(trace, ensure_ascii=False), row["id"], row["attempt_id"], row["trace"]))
                 if updated.rowcount:
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE name='dsh_stop_pending'").fetchone():
+                        db.execute("DELETE FROM dsh_stop_pending WHERE dispatch=? AND attempt=?", (row["id"],row["attempt_id"]))
                     release_resources(db, row["id"], row["attempt_id"])
                     finish_question_attempt(db, row["id"], row["attempt_id"])
                 if updated.rowcount and trace.get("event_store"):
@@ -2704,6 +2770,10 @@ def turn_worker_fields(row, trace):
         if "attempt_id" in row.keys() and row["attempt_id"]:
             fields["cancel_token"] = row["attempt_id"]
     if row["executor"] == "dsh":
+        if row["status"] == "running" and (trace.get("dsh_stop") or ("cancel_requested" in row.keys() and row["cancel_requested"])):
+            fields["stop_state"] = trace.get("dsh_stop") or "stopping"
+        elif row["status"] == "running" and trace.get("dsh_wait"):
+            fields["waiting_for_idle"] = trace["dsh_wait"]
         run = trace.get("dsh_control") or {}
         if row["status"] == "running" and lease_path(database(), run):
             fields.setdefault("cancel_token", run["run_token"])

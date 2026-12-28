@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import threading
 
 from question_detect import detect_text_question
 import dsh_control
@@ -71,6 +72,10 @@ def save(job, trace, status="running", *, native_session=None):
     data = {k: v for k, v in trace.items() if k not in ("_text_question", "_ack_forwarded", "_report_due")}
     attempt = job["attempt_id"]
     stamp = routing.now_ms()
+    unresolved = (status != "running" and trace.get("dsh_stop") in
+                  ("unknown", "offline", "stopping", "unsupported"))
+    if unresolved:
+        status = "running"  # Keep session and workspace leases until reconciled.
     compact = None
     if isinstance(events, EventJournal):
         data = {k: v for k, v in data.items() if k not in ("events", "pending_files", "files")}
@@ -90,6 +95,8 @@ def save(job, trace, status="running", *, native_session=None):
             if native_session:
                 raise Cancelled()
             return
+        if unresolved:
+            dsh_control.record_pending(db, job["id"], attempt, trace["dsh_stop"], stamp)
         if native_session:
             routing.clean_leases(db)
             routing.recover_legacy_leases(db, job["id"])
@@ -234,11 +241,18 @@ def project_event(trace, record, stamp, *, detect_final=True):
         if trace["events"] and trace["events"][-1].get("text") == trace["final_message"]:
             trace["events"].pop()
     elif kind == "error":
-        trace["events"].append(dict(kind="commentary", ts="", text=record.get("message") or localize("DSH 执行失败")))
+        detail = record.get("message") or localize("DSH 执行失败")
+        if trace.get("dsh_wait") and not trace.get("prompt_received") and "No prompt submitted." in detail:
+            trace["dsh_delivery"] = "rejected"
+        trace["events"].append(dict(kind="commentary", ts="", text=detail))
     elif (kind == "status" and record.get("status") == "waiting_for_idle"
           and record.get("request") == trace.get("dsh_request") and trace.get("dsh_request")):
         trace["events"].append(dict(kind="commentary", ts="",
-            text=localize("DSH 会话正在执行其他回合，最多等待 30 秒，空闲后继续本单。")))
+            text=(localize("DSH 有待处理消息，正在核对队列。") if record.get("reason") == "inbox" else
+                  localize("DSH 会话正在执行其他回合，最多等待 {0} 秒，空闲后继续本单。",
+                           max(1, int(record.get("waitMs",120000)) // 1000)))))
+        trace["dsh_wait"] = dict(reason=record.get("reason","running"), since=stamp,
+                                 limit_ms=record.get("waitMs",120000))
     elif kind != "status":
         return False
     # Opening a Session alone is not an execution step.
@@ -355,14 +369,35 @@ def run_dsh(job, trace, diagnostics, control=None):
         task.seek(0)
         # The shared SDK may have taken up to a minute to become ready.
         # A cancelled waiter must not send its prompt or stop the other clients.
-        if flag.stat().st_size or (job.get("attempt_id") and routing.attempt_cancelled(job["id"], job["attempt_id"])):
+        def withdrawn():
+            return flag.stat().st_size or (job.get("attempt_id") and routing.attempt_cancelled(job["id"], job["attempt_id"]))
+
+        cancelled = withdrawn()
+        if not cancelled:
+            trace["sending_prompt"] = True
+            save(job, trace)
+        # Persisting the trace can block on another writer, including the
+        # cancellation transaction. Check once more before spawning the client.
+        if cancelled or withdrawn():
+            trace.pop("sending_prompt", None)
+            if trace.get("dsh_host") and trace.get("dsh_delivery") == "prepared":
+                # A cancellation during cold startup never reaches the bridge,
+                # so it cannot release this unsubmitted capability for us.
+                import dsh_automation
+                request = json.loads(body)
+                token = request.get("automationToken")
+                if token:
+                    with dsh_automation.ledger(True) as db:
+                        if db.execute("""DELETE FROM tickets WHERE token=? AND request=? AND owner=? AND instance=?""",
+                                      (token,trace["dsh_request"],job["conversation"],trace["dsh_host"]["instance"])).rowcount:
+                            db.execute("DELETE FROM metadata WHERE key=?", ("route-ticket/"+token,))
             return "aborted"
-        trace["sending_prompt"] = True
-        save(job, trace)
+        bridged = bool(trace.get("dsh_host"))
+        watcher = nullcontext(threading.Event()) if bridged else None
         with subprocess.Popen(dsh_control.command(args, flag), stdin=task, stdout=subprocess.PIPE, stderr=diagnostics, cwd=cwd,
                               env=env, start_new_session=os.name != "nt",
                               encoding="utf-8", errors="replace",
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as child, dsh_control.watch(child, flag) as stopped:
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as child, (watcher or dsh_control.watch(child, flag)) as stopped:
             lines = stdout_queue(child.stdout)
             next_poll = rescan_at = 0
             control_stamp = None
@@ -388,10 +423,18 @@ def run_dsh(job, trace, diagnostics, control=None):
                     stamp = (session, routing.worker_change_stamp(), run_models.signature(bridge.dir))
                     if stamp != control_stamp or now >= rescan_at:
                         control_stamp, rescan_at = stamp, now + .8
-                        if job.get("attempt_id") and routing.attempt_cancelled(job["id"], job["attempt_id"]):
-                            cancelled = True
-                            dsh_control.stop_tree(child)
-                            break
+                        if (job.get("attempt_id") and trace.get("dsh_stop") not in ("completed", "failed")
+                                and (flag.stat().st_size or routing.attempt_cancelled(job["id"], job["attempt_id"]))):
+                            if bridged:
+                                state = dsh_control.verify_stop(job, trace)
+                                if state not in ("completed", "failed"):
+                                    cancelled = True
+                                    dsh_control.stop_tree(child)
+                                    break
+                            else:
+                                cancelled = True
+                                dsh_control.stop_tree(child)
+                                break
                         if goal_mode and not control_sent and goal and goal["phase"] == "active" and job.get("id"):
                             with routing.connection() as db:
                                 request = db.execute("""SELECT control FROM dsh_tasks JOIN jobs USING(id)
@@ -425,6 +468,7 @@ def run_dsh(job, trace, diagnostics, control=None):
                         raise ValueError(localize("DSH 返回的原生会话与派单不符"))
                     if trace.get("session_id") and trace["session_id"] != session:
                         continue
+                    trace.pop("dsh_wait", None)
                     actual = record.get("cwd")
                     try:
                         correct = isinstance(actual, str) and cwd.samefile(actual)
@@ -471,6 +515,11 @@ def run_dsh(job, trace, diagnostics, control=None):
                         kind="text_question", source="text", source_event_key="final-text", reply_route="continue_session",
                         questions=[question], native_session_id=trace.get("session_id"))
                 routing.close_open_questions_for_attempt(job["id"], job["attempt_id"], keep_text_for_continue=True)
+    if bridged and job.get("attempt_id") and not trace.get("dsh_stop") and code != 0 and routing.attempt_cancelled(job["id"],job["attempt_id"]):
+        state = dsh_control.verify_stop(job,trace)
+        cancelled = state not in ("completed","failed")
+    if cancelled and trace.get("dsh_stop") in ("withdrawn","aborted"):
+        return "aborted"
     if goal_mode:
         phase = trace.get("goal", {}).get("phase")
         if phase in ("paused", "cleared"):

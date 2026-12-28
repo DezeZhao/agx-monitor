@@ -82,6 +82,7 @@ class BrowserAudit(unittest.TestCase):
       if(args.workspace_mode)state.global_defaults.workspace_mode=args.workspace_mode;
       if(args.codex_speed)state.global_defaults.codex.speed=args.codex_speed;
       if(args.codex_transport)state.global_defaults.codex_transport=args.codex_transport;
+      if('codex_auto_read' in args)state.global_defaults.codex_auto_read=args.codex_auto_read;
       if(args.dispatch_policy)state.global_defaults.dispatch_policy=args.dispatch_policy;
     }else state.workspace_mode=args.workspace_mode;
     return reply(data.id,state);
@@ -487,7 +488,7 @@ async function run(){
     t.workspace_kind=width<=780?'in-place':'worktree';t.cwd='/repo';t.followup_mode='event';
     state.dsh_defaults={group:'original',mode:'normal',target:'',name:'',rounds:10,minutes:0};
     state.dsh_options={...state.dsh_defaults, group:'existing', target:'w'};
-    Object.assign(state,{language,workspace_mode:'worktree',global_defaults:{codex_transport:'app-server',
+    Object.assign(state,{language,workspace_mode:'worktree',global_defaults:{codex_transport:'app-server',codex_auto_read:false,
       dispatch_policy:'proactive',has_personal_rule:width===320||width===1100,
       default_executor:'ask',workspace_mode:'worktree',
       codex:{policy:'inherit_only',speed:'inherit'},dsh:{policy:'inherit_only',allow_subagents:true}}});
@@ -517,7 +518,14 @@ async function run(){
       check(el.clientWidth>0 && el.scrollWidth<=el.clientWidth+1,'policy clipped '+width);
     check(q('#defaults-transport-label').textContent===(language==='en'?'Codex transport':'Codex 传输模式'),'transport language');
     check(q('[data-codex-transport=app-server]').getAttribute('aria-pressed')==='true','transport default');
+    const autoRead=q('#codex-auto-read');
+    check(autoRead.getAttribute('aria-checked')==='false' && q('#auto-read-label').textContent===
+      (language==='en'?'Mark successful Codex tasks as read':'Codex 派单成功后自动标为已读'),'auto read default');
+    await hit('#codex-auto-read');
+    check(autoRead.getAttribute('aria-checked')==='true' && autoRead.scrollWidth<=autoRead.clientWidth+1 &&
+      q('#auto-read-note').textContent.includes(language==='en'?'manual unread':'手动标记'),'auto read '+width);
     await hit('[data-codex-transport=exec]');
+    check(autoRead.disabled,'exec must disable auto read');
     check(q('#defaults-title').textContent===(language==='en'?'New chat defaults':'新对话默认配置'),'title');
     check(q('#defaults-body').scrollWidth<=q('#defaults-body').clientWidth+1,'defaults overflow '+width);
     if(width===320 || width===360 || width===480 || width===1100){
@@ -563,15 +571,20 @@ async function run(){
     await hit('#defaults-confirm');await until(()=>!q('#defaults-dialog').open,'save');
     const {name,args}=writes.at(-1);
     check(name==='save_global_defaults' && args.dispatch_policy==='on-demand' && args.default_executor==='dsh' && args.workspace_mode==='auto' &&
-      args.codex_speed==='fast'&&args.codex_transport==='exec'&&!('chat_workspace_mode' in args)&&args.conversation_id==='chat','defaults only');
+      args.codex_speed==='fast'&&args.codex_transport==='exec'&&args.codex_auto_read===true&&
+      !('chat_workspace_mode' in args)&&args.conversation_id==='chat','defaults only');
     check(modelWrites.at(-1).conversation_id==='chat' && !state.default_codex_model,'chat model changed');
     await open();
     check(policySelected('on-demand')&&!policySelected('proactive'),'policy reopened');
     await hit(policy('proactive'));
     check(q('[data-codex-transport=exec]').getAttribute('aria-pressed')==='true','transport reopened');
-    await hit('[data-codex-transport=app-server]');await hit('#defaults-confirm');
+    check(autoRead.disabled && autoRead.getAttribute('aria-checked')==='true','auto read reopened');
+    await hit('[data-codex-transport=app-server]');
+    await hit('#codex-auto-read');
+    await hit('#defaults-confirm');
     await until(()=>!q('#defaults-dialog').open,'reset transport');
-    check(writes.at(-1).args.codex_transport==='app-server'&&writes.at(-1).args.dispatch_policy==='proactive','defaults restored');
+    check(writes.at(-1).args.codex_transport==='app-server'&&writes.at(-1).args.dispatch_policy==='proactive'&&
+      writes.at(-1).args.codex_auto_read===false,'defaults restored');
     check(q('#workspace-current').textContent==='Worktree','defaults changed chat');
     await hit('#workspace-btn');
     check(q('#workspace-title').textContent===(language==='en'?'Workspace for this chat':'当前对话的工作区'),'workspace title');

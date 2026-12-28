@@ -55,6 +55,10 @@ def delivery(db, dispatch):
         JOIN jobs j ON j.id=a.dispatch AND j.conversation=a.owner AND j.attempt_id IS a.attempt AND j.status=a.status
         WHERE a.dispatch=? ORDER BY a.rowid DESC LIMIT 1""", (dispatch,)).fetchone()
     if row is None:
+        if ("event_outbox" in tables and db.execute("SELECT 1 FROM sqlite_master WHERE name='event_watches'").fetchone()
+                and db.execute("""SELECT 1 FROM event_watches w JOIN jobs j ON j.id=w.dispatch
+                    WHERE w.dispatch=? AND w.dirty AND j.status IN ('aborted','failed','completed')""",(dispatch,)).fetchone()):
+            return dict(state='staging',batch='',reason='')
         return None
     quiet, batch, attempted, confirmed = row
     state = ('delivered' if confirmed else 'confirming' if attempted else 'queued' if attempted == 0
