@@ -170,11 +170,16 @@ def _panel_context(conversation, cwd=""):
     return context
 
 
-def _fingerprint(limit, session_id, dispatch_id, context=None, conversation=""):
+def _source_stamp(session_id, dispatch_id, conversation):
     args = (session_id, dispatch_id) if session_id or dispatch_id else ()
     files = (dashboard_server_loader.conversation_fingerprint(conversation, *args) if conversation
              else dashboard_server_loader.compute_fingerprint(*args))
-    return hashlib.sha256(json.dumps([limit, session_id, dispatch_id, files, context, routing.session_routes.title_stamp()]).encode("ascii")).hexdigest()
+    return hashlib.sha256(json.dumps([files, routing.session_routes.title_stamp()]).encode()).hexdigest()
+
+
+def _fingerprint(limit, session_id, dispatch_id, context=None, conversation="", *, stamp=""):
+    stamp = stamp or _source_stamp(session_id, dispatch_id, conversation)
+    return hashlib.sha256(json.dumps([limit, session_id, dispatch_id, stamp, context]).encode("ascii")).hexdigest()
 
 
 def _state_limit(limit, conversation):
@@ -183,7 +188,7 @@ def _state_limit(limit, conversation):
 
 def _compact_state(limit: int | None = None, max_bytes: int | None = None, *, session_id="", dispatch_id="",
                    fingerprint="", opened_at_ms=None, context=None, conversation="", query="", empty=False, deck_conversation="",
-                   preview_history=False, history_page=None) -> dict:
+                   preview_history=False, history_page=None, paging=None, stamp="") -> dict:
     limit = _state_limit(limit, conversation)
     args = {"include_session_id": session_id, "include_dispatch_id": dispatch_id} if session_id or dispatch_id else {}
     if preview_history:
@@ -195,25 +200,28 @@ def _compact_state(limit: int | None = None, max_bytes: int | None = None, *, se
     if empty and not fingerprint:
         fingerprint = _fingerprint(limit, session_id, dispatch_id, context, conversation)
     limit = max(0, min(limit, 200))
-    count = limit if history_page is None else (history_page + 1) * limit + 1
-    state = ({"history_version": 3, "sessions": [], "pending_questions": [],
-              "server_time_ms": routing.now_ms(),
-              "codex_quota": dashboard_server_loader.latest_codex_quota()} if empty
-             else dashboard_server_loader.build_state(limit=count, **args))
-    if history_page is not None:
-        dashboard_server_loader.page_history(state, history_page, limit, session_id, dispatch_id)
-    if deck_conversation:
-        dashboard_server_loader.add_conversation_tasks(state, deck_conversation, limit, session_id, dispatch_id, preview_history=preview_history)
+    if empty:
+        state = {"history_version": 3, "sessions": [], "pending_questions": [],
+                 "server_time_ms": routing.now_ms(), "codex_quota": dashboard_server_loader.latest_codex_quota()}
+    elif limit and (history_page is not None or paging is not None):
+        stamp = stamp or _source_stamp(session_id, dispatch_id, conversation)
+        state = dashboard_server_loader.task_page(stamp=stamp, conversation=conversation, deck=deck_conversation,
+            query=query, page=history_page or 0, limit=limit, sid=session_id, did=dispatch_id, **(paging or {}))
+    else:
+        state = dashboard_server_loader.build_state(limit=limit, **args)
+        if deck_conversation:
+            dashboard_server_loader.add_conversation_tasks(state, deck_conversation, limit, session_id, dispatch_id,
+                                                            preview_history=preview_history)
     state["supports_history_previews"] = True
     state["supports_session_detail"] = True
     state["history_projects"] = routing.session_routes.history_projects(state)
     state["supports_overview_owner"] = True
     if preview_history and not dispatch_id:
         dashboard_server_loader.history_previews(state, session_id)
-    state.update(context or {})
+    state.update({k:v for k,v in (context or {}).items() if k != "history_page"})
     state["chat_titles"] = routing.session_routes.chat_titles(state)
     state["write_sandbox"] = routing.dispatch_sandbox("write")
-    state.update(fingerprint=fingerprint or _fingerprint(limit, session_id, dispatch_id, context, conversation), changed=True)
+    state.update(fingerprint=fingerprint or _fingerprint(limit, session_id, dispatch_id, context, conversation, stamp=stamp), changed=True)
     if opened_at_ms is not None:
         state["opened_at_ms"] = opened_at_ms
         if session_id:
@@ -326,7 +334,7 @@ def open_codex_monitor(
     try:
         context = _panel_context(conversation_id, cwd)
         state = _compact_state(session_id=session_id, dispatch_id=dispatch_id, opened_at_ms=int(time.time() * 1000),
-                               context=context or None, conversation=conversation_id, empty=not conversation_id)
+                               context=context or None, conversation=conversation_id, empty=not conversation_id, history_page=0)
     except Exception as exc:
         return _state_error(exc)
     sessions = state.get("sessions", [])
@@ -711,6 +719,11 @@ def get_codex_state(
     overview_owner: Annotated[str, Field(description="Preferred chat in the unbound overview when no task needs a choice.")] = "",
     browse_owner: Annotated[str, Field(description="Read-only task list to include in All history, independent of the host chat.")] = "",
     history_page: Annotated[int | None, Field(description="Zero-based history page. Selection and active chat cards stay visible.", ge=0, le=999999)] = None,
+    deck_page: Annotated[int, Field(ge=0, le=999999)] = 0,
+    list_revision: Annotated[str, Field(max_length=32)] = "",
+    anchor: Annotated[str, Field(max_length=512)] = "",
+    focus_executor: Literal["", "codex", "dsh"] = "",
+    focus_owner: Annotated[str, Field(max_length=128)] = "",
     detail_executor: Annotated[Literal["", "codex", "dsh"], Field(description="Return just the selected session detail, without rebuilding history.")] = "",
 ) -> CallToolResult:
     try:
@@ -738,7 +751,11 @@ def get_codex_state(
         runtime = updates.monitor.runtime_state(poll=True)
         if history_page is not None:
             context["history_page"] = history_page
-        fp = _fingerprint(limit, session_id, dispatch_id, [context, deck] if deck else context, scope)
+        paging = (dict(deck_page=deck_page, list_revision=list_revision, anchor=anchor,
+                       focus_executor=focus_executor, focus_owner=focus_owner)
+                  if history_page is not None or include_conversation_tasks else None)
+        stamp = _source_stamp(session_id, dispatch_id, scope)
+        fp = _fingerprint(limit, session_id, dispatch_id, [context, deck, paging] if paging else context, scope, stamp=stamp)
         if fp == last_fingerprint:
             payload = {"language": preferred_language(), "changed": False, "fingerprint": fp,
                        "server_time_ms": int(time.time() * 1000), "runtime": runtime}
@@ -747,7 +764,7 @@ def get_codex_state(
             return CallToolResult(content=[TextContent(type="text", text="unchanged")], structuredContent=payload)
         state = _compact_state(limit=limit, session_id=session_id, dispatch_id=dispatch_id, fingerprint=fp, context={**context, "runtime": runtime},
                                conversation=scope, query=query, empty=not cid and not all_history, deck_conversation=deck,
-                               preview_history=preview_history, history_page=history_page)
+                               preview_history=preview_history, history_page=history_page, paging=paging, stamp=stamp)
     except Exception as exc:
         return _state_error(exc)
     return CallToolResult(
@@ -1221,7 +1238,9 @@ def get_monitor_text(
 ) -> CallToolResult:
     try:
         scope = "" if all_history else routing.identity(conversation_id)
-        snapshot = dashboard_server_loader.build_state(1, session_id, dispatch_id, conversation=scope)
+        snapshot = (dashboard_server_loader.text_snapshot(session_id, dispatch_id, scope)
+                    if field in ("prompt", "final_message") else
+                    dashboard_server_loader.build_state(1, session_id, dispatch_id, conversation=scope))
         page = turn_text_page(snapshot, session_id, turn_id, dispatch_id, field, revision, start, MAX_PAYLOAD_BYTES)
         return CallToolResult(content=[TextContent(type="text", text="text page")], structuredContent=page)
     except Exception as exc:
@@ -1266,7 +1285,7 @@ def _route_result(action, conversation_id, focus_dispatch_id="", *, cwd="", foll
                     context["followup_fallback"] = "Monitor event sidecar or App conversation status unavailable."
         target = receipt["dispatch_id"] if receipt else focus_dispatch_id
         state = _compact_state(context=context, dispatch_id=target, conversation=conversation_id,
-                               opened_at_ms=routing.now_ms() if focus_dispatch_id else None)
+                               opened_at_ms=routing.now_ms() if focus_dispatch_id else None, history_page=0)
     except Exception as exc:
         if receipt:
             # The transaction is already committed. Keep the acknowledgement

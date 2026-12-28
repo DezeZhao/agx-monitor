@@ -192,6 +192,21 @@ def _fit_state(state, max_bytes, session_id="", dispatch_id=""):
                 # Leave space for the revision that lets the panel recover the full text.
                 _clip_turn_text(turn, 112)
 
+    if state.get("supports_task_paging") and _payload_size(state) > max_bytes:
+        # Page keys are a contract. Discard optional display fields before
+        # falling back to a separate, single-session detail request.
+        from history_page import summary
+        for index, session in enumerate(sessions):
+            if session.get("history_preview"):
+                sessions[index] = summary(session, minimal=True)
+        if _payload_size(state) > max_bytes:
+            for index, session in enumerate(sessions):
+                if not session.get("history_preview"):
+                    sessions[index] = summary(session, minimal=True)
+                    state["detail_deferred"] = True
+        if _payload_size(state) > max_bytes:
+            raise ValueError("Dashboard page exceeds its byte budget")
+
     if len(sessions) > 1 and _payload_size(state) > max_bytes:
         for session in sorted(sessions, key=lambda s: _session_priority(s, session_id, dispatch_id)):
             turns = session.get("turns", [])

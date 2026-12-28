@@ -2822,7 +2822,7 @@ def _turn_workspace_kind(row, trace):
 
 
 def merge_sessions(sessions, limit, requested, repo_identity, format_time, conversation="", *, summary_only=False,
-                   resolve_continuations=True, preview_focus=""):
+                   resolve_continuations=True, preview_focus="", catalog=False, search=False):
     import dispatch_status
     import dsh_context
     with connection() as db:
@@ -2852,6 +2852,11 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
             if version >= 18:
                 columns += ",workspace_source,workspace_checkout"
             columns += "," + lineage_columns(version)
+        if catalog and not search:
+            # The directory only needs the title and latest activity, never large message bodies.
+            columns = columns.replace("conversation,prompt,", "conversation,substr(prompt,1,240) AS prompt,")
+            columns = columns.replace("json_remove(trace,", "json_remove(json_set(trace,'$.final_message',"
+                                      "substr(coalesce(json_extract(trace,'$.final_message'),''),1,240)),")
         # Opening history is read-only. Before the first post-upgrade write,
         # registered turns are already actionable but have no compaction state.
         if 9 <= version < 16:
@@ -2878,10 +2883,10 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
         dsh_match = "(native_session_id=? OR resume=? OR json_extract(trace,'$.session_id')=?)" if version >= 9 else "(resume=? OR json_extract(trace,'$.session_id')=?)"
         dsh_match_arg_count = 3 if version >= 9 else 2
         # Silent wakes can move a long-finished dispatch above the query limit.
-        if version >= 9 and limit and len(rows) >= limit:
+        if version >= 9 and limit > 0 and len(rows) >= limit:
             present = {r["native_session_id"] for r in rows.values() if r["executor"] == "dsh"}
             lookup.update(dsh_context.recent_sessions(conversation,limit) - present)
-        for did in lookup - rows.keys():
+        for did in (lookup - rows.keys() if limit >= 0 else ()):
             matches = db.execute(
                 f"SELECT {columns} FROM jobs WHERE {where} AND (id=? OR (executor='dsh' AND {dsh_match}))",
                 (*params, did, *((did,) * dsh_match_arg_count)),
@@ -2892,7 +2897,7 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
                   for did, row in rows.items()}
         dsh_sids = set()
         for did, row in rows.items():
-            if did in ids or row["executor"] != "dsh":
+            if limit < 0 or did in ids or row["executor"] != "dsh":
                 continue
             sid = continuation_session("dsh", traces[did], row["native_session_id"] if version >= 9 else None, row["resume"])
             if sid:
@@ -2916,7 +2921,7 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
                 if (row["conversation"], sid) in dsh_sids:
                     rows[sdid] = row
                     traces[sdid] = strace
-        previews = set()
+        previews = set(rows) if catalog else set()
         if preview_focus:
             # Preserve the full selected native session and any currently active
             # turns. Never construct a continuation revision from a preview.
@@ -2945,8 +2950,16 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
                     for did, r in rows.items()}
             recipients.update(session_routes.history_owners(db, keys - recipients.keys()))
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        policies = {}
+        if "monitor_receipt_policy" in tables:
+            dsh_ids = [did for did, row in rows.items() if row["executor"] == "dsh"]
+            for start in range(0, len(dsh_ids), 300):
+                batch = dsh_ids[start:start+300]
+                slots = ",".join("?" for _ in batch)
+                policies.update(db.execute(f"""SELECT dispatch,policy FROM monitor_receipt_policy
+                    WHERE dispatch IN ({slots}) AND policy IN ('normal','silent')""", batch))
         children, workspaces = {}, set()
-        dispatches = list(rows)
+        dispatches = [] if catalog else list(rows)
         for start in range(0, len(dispatches), 300):
             batch = dispatches[start:start+300]
             slots = ",".join("?" for _ in batch)
@@ -2962,6 +2975,8 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
             fields = dict(followup_mode=row["followup_mode"], parent_dispatch_id=row["parent_dispatch_id"] if "parent_dispatch_id" in row.keys() else None,
                           origin=row["origin"] if "origin" in row.keys() else "agent", can_continue=False,
                           native_session_id=sid)
+            if did in policies:
+                fields["receipt_policy"] = policies[did]
             if traces[did].get("initiated_by"):
                 fields["initiated_by"] = traces[did]["initiated_by"]
             if did in children:

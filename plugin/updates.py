@@ -149,7 +149,7 @@ def installed_version(root):
 
 _RUNTIME_2813 = ["dispatch_notices.py", "terminal_events.py", "scripts/dsh-dispatch.mjs", "mcp_input.py"]
 _RUNTIME_2814 = ["scripts/dsh-schedule-control.mjs", "scripts/dsh-stop.mjs"]
-_RUNTIME_2815 = ["tool_loading.py", "tool_diagnostics.py"]
+_RUNTIME_2815 = ["tool_loading.py", "tool_diagnostics.py", "history_page.py"]
 RUNTIME_FILES = """
 _yaml/__init__.py _yaml/composer.py _yaml/error.py _yaml/events.py _yaml/nodes.py _yaml/parser.py
 _yaml/reader.py _yaml/resolver.py _yaml/scanner.py _yaml/tokens.py cli_updates.py codex_app_server.py
