@@ -134,6 +134,20 @@ class WorkspaceSharing(unittest.TestCase):
         self.assertNotEqual(trees[0].target, trees[1].target)
         self.recheck("third", "second", "first")
 
+    def test_immediate_review_follows_reserved_in_place_writer_over_older_worktree(self):
+        self.submit("old", "codex", "write", request="worktree")
+        checkout = self.activate("old")
+        dispatch_worker.save(self.job("old"), {"workdir": str(checkout)}, "completed")
+        self.submit("direct", "codex", "write", request="in-place")
+        self.assertNotIn("workdir", json.loads(self.job("direct")["trace"]))
+        self.submit("review", "dsh", "read-only")
+        self.assertEqual(self.plan("review").directory, self.repo)
+        self.recheck("review", "direct")
+        self.stop("review")
+        self.stop("direct")
+        self.submit("later", "dsh", "read-only")
+        self.assertEqual(self.plan("later").directory, checkout)
+
     def test_fixed_mode_does_not_bypass_snapshot_or_native_lease(self):
         routing.save_workspace_mode("room", "in-place")
         routing.save_workspace_mode("other", "in-place")

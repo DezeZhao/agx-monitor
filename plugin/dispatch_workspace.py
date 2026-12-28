@@ -1111,9 +1111,14 @@ def plan_working_directory(job, resume_directory=None, *, busy_worktrees=(), par
     if not writing and not managed and db is not None and db.execute("PRAGMA user_version").fetchone()[0] >= 18:
         # A fresh read of this project should inspect the last actual edit,
         # even if Auto isolated it or the user has since changed the mode.
+        # An explicit in-place writer already has its directory at reservation.
+        # Don't send a concurrent review to an older checkout during startup.
         previous = db.execute("""SELECT workspace_checkout FROM jobs WHERE conversation=? AND mode='write'
             AND workspace_source=? AND workspace_checkout IS NOT NULL AND id!=?
-            AND json_extract(trace,'$.workdir') IS NOT NULL ORDER BY started DESC,rowid DESC LIMIT 1""",
+            AND (json_extract(trace,'$.workdir') IS NOT NULL
+                 OR (status='running' AND workspace_checkout=workspace_source
+                     AND json_extract(trace,'$.workspace_plan.explicit_in_place')=1))
+            ORDER BY started DESC,rowid DESC LIMIT 1""",
             (conversation, str(repo), job["id"])).fetchone()
         if previous:
             last = workspace_path(previous[0])

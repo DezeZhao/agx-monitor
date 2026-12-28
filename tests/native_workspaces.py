@@ -240,7 +240,8 @@ def run():
         assert "review-codex" in codex.started and "review-dsh" in dsh.started
         for row in latest:
             if row["id"].startswith("review-"):
-                assert row["mode"] == "read-only" and Path(json.loads(row["trace"])["workdir"]) == cwd
+                actual = Path(json.loads(row["trace"])["workdir"])
+                assert row["mode"] == "read-only" and actual == cwd, (row["id"], row["mode"], actual, cwd)
         print("PASS three in-place writers and two concurrent read-only reviews across chats, lease release")
 
 
