@@ -571,12 +571,12 @@ html, body {
 }
 .bubble-right { border-radius: 16px 4px 16px 16px; }
 .bubble-left { border-radius: 4px 16px 16px 16px; margin-left: 40px; width: calc(100% - 40px); }
-.more-prompt { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 7px; }
-.more-prompt summary {
-  cursor: pointer; font-size: 11.5px; color: var(--ag-accent); font-weight: 500;
-  list-style: none; user-select: none;
+.more-prompt {
+  display: block; width: 100%; margin-top: 8px; padding: 7px 0 2px; text-align: start;
+  background: none; border: 0; border-top: 1px solid var(--border);
+  cursor: pointer; font: 500 12px/1.5 var(--sans); color: var(--ag-accent);
 }
-.more-prompt summary::-webkit-details-marker { display: none; }
+.more-prompt:hover { text-decoration: underline; }
 .prompt-full {
   margin: 8px 0 0; padding: 10px 12px; border-radius: 9px;
   background: var(--surface); border: 1px solid var(--border);
@@ -1059,8 +1059,9 @@ ${dshLicense}
     <div id="single-owner" hidden><button type="button" id="single-heading" aria-controls="task-picker" aria-expanded="false"></button><span class="session-owner"></span></div>
     <section id="multi-task-deck" aria-labelledby="mt-heading" hidden>
       <div class="mt-deck-head"><button type="button" id="mt-heading" aria-controls="task-picker" aria-expanded="false">本对话任务</button><span id="multi-deck-summary"></span><span id="session-owner" class="session-owner" hidden></span>
-        <button id="mt-expand-btn" type="button" aria-controls="multi-deck-list" aria-expanded="false" hidden>展开全部</button>
+        <button id="mt-expand-btn" type="button" aria-controls="multi-deck-list" aria-expanded="false" hidden>展开本页</button>
       </div>
+      <div id="deck-pages" hidden></div>
       <div id="multi-deck-list" class="mt-deck-list"></div>
       <div id="mt-divider" role="separator" aria-orientation="horizontal" aria-valuemin="56" tabindex="0" aria-label="调整任务列表高度" title="上下拖动调整高度，双击重置"></div>
     </section>

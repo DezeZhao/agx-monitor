@@ -2737,7 +2737,8 @@ def native_launches(conversation, requested, limit, *, session_id=""):
             registered = "native_session_id=? OR " if version >= 9 else ""
             where += f" AND ({registered}json_extract(trace,'$.session_id')=? OR resume=?)"
             params.extend([session_id] * (3 if version >= 9 else 2))
-        rows = db.execute(f"""SELECT id,resume,prompt,cwd,started,updated,status,trace,{native_fields} FROM jobs WHERE {where}
+        rows = db.execute(f"""SELECT id,resume,substr(prompt,1,4000) AS prompt,cwd,started,updated,status,
+                              json_remove(trace,'$.events','$.files','$.pending_files','$.final_message') AS trace,{native_fields} FROM jobs WHERE {where}
                               ORDER BY (status='running') DESC,
                                        CASE WHEN status='running' THEN started ELSE updated END DESC, rowid DESC LIMIT ?""", (*params, limit))
         result = []
@@ -2836,9 +2837,15 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
         version = db.execute("PRAGMA user_version").fetchone()[0]
         columns = "*"
         if summary_only or preview_focus:
-            columns = ("id,conversation,prompt,cwd,mode,effort,resume,executor,status,created,started,updated,"
-                       "json_remove(trace,'$.events','$.files','$.pending_files') AS trace")
-            version = db.execute("PRAGMA user_version").fetchone()[0]
+            prompt = "prompt"
+            trace = "trace"
+            if catalog and not search:
+                # Titles and activity need only short text. Search uses the original messages.
+                prompt = "substr(prompt,1,240) AS prompt"
+                trace = ("json_set(trace,'$.final_message',"
+                         "substr(coalesce(json_extract(trace,'$.final_message'),''),1,240))")
+            columns = (f"id,conversation,{prompt},cwd,mode,effort,resume,executor,status,created,started,updated,"
+                       f"json_remove({trace},'$.events','$.files','$.pending_files') AS trace")
             if version >= 1:
                 columns += ",codex_speed"
             if version >= 3:
@@ -2852,11 +2859,6 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
             if version >= 18:
                 columns += ",workspace_source,workspace_checkout"
             columns += "," + lineage_columns(version)
-        if catalog and not search:
-            # The directory only needs the title and latest activity, never large message bodies.
-            columns = columns.replace("conversation,prompt,", "conversation,substr(prompt,1,240) AS prompt,")
-            columns = columns.replace("json_remove(trace,", "json_remove(json_set(trace,'$.final_message',"
-                                      "substr(coalesce(json_extract(trace,'$.final_message'),''),1,240)),")
         # Opening history is read-only. Before the first post-upgrade write,
         # registered turns are already actionable but have no compaction state.
         if 9 <= version < 16:
@@ -3092,7 +3094,11 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
             codex_context.merge_snapshot(turn, trace)
         turn.update(turn_worker_fields(row, trace))
         turn.update(continuation[did])
-        turn.update(run_models.labels(row, trace))
+        if catalog and not search:
+            # Never scan every transcript for the dispatcher badge of an unopened turn.
+            turn.update({k: trace[k] for k in ("model", "model_display", "effort") if trace.get(k)})
+        else:
+            turn.update(run_models.labels(row, trace))
         dsh_sid = continuation[did]["native_session_id"] if row["executor"] == "dsh" else ""
         if dsh_sid:
             dsh_groups.setdefault((row["conversation"], dsh_sid), []).append((did, row, turn))

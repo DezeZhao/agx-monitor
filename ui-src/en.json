@@ -772,5 +772,18 @@
   "可用 python install.py tools --undo 预览撤销。": "Preview a rollback with python install.py tools --undo.",
   "复制检查和预览命令": "Copy check and preview commands",
   "已复制，可在安装包目录中运行。": "Copied. Run in the extracted installer folder.",
-  "请手动复制上方命令。": "Copy the commands above manually."
+  "请手动复制上方命令。": "Copy the commands above manually.",
+  "展开本页": "Expand page",
+  "已加载 {0} 笔": "{0} loaded",
+  "第 {0}/{1} 页": "Page {0}/{1}",
+  "静默回执": "Silent receipt",
+  "正常回执": "Normal receipt",
+  "匹配 {0} 笔": "{0} matches",
+  "历史共 {0} 笔": "{0} in history",
+  "定位当前任务（第 {0} 页）": "Locate current task (page {0})",
+  "另有 {0} 笔运行中": "{0} running off page",
+  "任务列表有更新，查看最新": "Tasks updated · Show latest",
+  "查看完整派单内容": "View full request",
+  "正在加载…": "Loading…",
+  "展开完整派单内容（共 {0} 行）": "Expand full request ({0} lines)"
 }

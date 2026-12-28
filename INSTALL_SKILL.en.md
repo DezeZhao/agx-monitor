@@ -43,6 +43,8 @@ For an existing installation, wait for active tasks to finish, then use `install
 
 ## Check tool loading after an upgrade
 
+After upgrading to v2.8.15, reload the plugin when prompted and reopen the panel. In a chat with more than 50 tasks, check the total across pages, the latest round order and one-click request expansion. Older DSH rounds without a recorded policy show no receipt label. The page cache lives in memory and requires no history migration.
+
 v2.8.15 preloads submit and continue and loads the other 14 tools on demand. Exact all-preloaded defaults from v2.8.13 and v2.8.14 migrate once. Add `--keep-tool-loading` during installation to keep that setup. Check `migrated_tools` and `tool_loading` for the actual result. Leave mixed configurations intact.
 
 If tools are missing after a reload, run `python3 install.py doctor --host --json` from the extracted directory. Add `--workspace "/absolute/project/path"` for project skills. Check registration, disabled tools, the loaded list and `dropped`. Report only local settings when the host cannot be identified. If both entries were dropped, preview `python3 install.py tools --mode lazy`. For repeated type errors, verify object input first, then preview preloading only the affected tool with `python3 install.py tools --enable list_dsh_models`, substituting its actual name.

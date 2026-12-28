@@ -199,10 +199,12 @@ def _fit_state(state, max_bytes, session_id="", dispatch_id=""):
         for index, session in enumerate(sessions):
             if session.get("history_preview"):
                 sessions[index] = summary(session, minimal=True)
+                sessions[index].pop("_order", None)
         if _payload_size(state) > max_bytes:
             for index, session in enumerate(sessions):
                 if not session.get("history_preview"):
                     sessions[index] = summary(session, minimal=True)
+                    sessions[index].pop("_order", None)
                     state["detail_deferred"] = True
         if _payload_size(state) > max_bytes:
             raise ValueError("Dashboard page exceeds its byte budget")

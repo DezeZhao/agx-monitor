@@ -30,6 +30,14 @@ During a task, the panel reads local state about every 0.8 seconds. When idle, i
 
 ---
 
+## v2.8.15 (unreleased)
+
+Submit and continue load at startup. The other 14 tools load on demand. If a tool is missing, check the list under **More → Tool loading and recovery**.
+
+Chat cards, the sidebar and the task picker share a page of 50 tasks. Running tasks appear first, ordered by the start of their latest round. Continuing a session adds a round and keeps the task count unchanged. Expand the current page to browse the cards or locate the selected task to return to its page. When the list changes on a later page, you can keep reading or show the latest order. All history shows 15 tasks per page. Search results have their own count.
+
+Open a long request in one click. Collapse it to return to the preview. Each DSH round shows the silent or normal receipt policy recorded for that dispatch, if available. Silent receipts apply to ordinary successes. Questions and failures still surface.
+
 ## v2.8.14
 
 For [#124](https://github.com/Lyl101010/antigravity-codex-monitor/issues/124), stopping a DSH dispatch now covers the subagents it started, even after the parent turn ends. If the panel says “Stop unconfirmed”, check the original DSH host before allowing another writer to take over.

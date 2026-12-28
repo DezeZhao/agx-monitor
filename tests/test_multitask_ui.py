@@ -133,9 +133,9 @@ const done=job('done',12,35), failed=job('failed',15,33), aborted=job('aborted',
 failed.status='failed'; aborted.status='aborted';
 const unknown=job('unverified',null,18); unknown.status='unverified';
 const jobs=[c,failed,done,b,unknown,a,aborted];
-assert.deepEqual(ids(jobs),['a','b','c','done','failed','aborted','unverified']);
+assert.deepEqual(ids(jobs),['c','a','b','done','failed','aborted','unverified']);
 a.updated_ms=1000; b.updated_ms=2000; a.session_id='rollout';
-assert.deepEqual(ids(jobs),['rollout','b','c','done','failed','aborted','unverified']);
+assert.deepEqual(ids(jobs),['c','b','rollout','done','failed','aborted','unverified']);
 
 const task=job('activity',0,null), turn=task.turns[0];
 const activity=()=>latestTaskActivity(task).text;
@@ -316,8 +316,8 @@ async function run(){
   check(scroll.scrollTop===170 && out.scrollTop===48,'initial reading position');
   snapshot.sessions=[dsh,foreign,codex]; await refresh();
   check(!q('#multi-task-deck').hidden && q('.chat-pane').classList.contains('is-multitask'),'multi mode');
-  check(qa('.mt-card').length===2 && qa('.mt-card')[0]===card(codex.session_id),'order and scope');
-  check(q('#multi-deck-summary').textContent==='2 运行中' && qa('.mt-progress .is-waiting').length===2,'both meters');
+  check(qa('.mt-card').length===2 && qa('.mt-card')[0]===card(dsh.session_id),'order and scope');
+  check(q('#multi-deck-summary').textContent==='已加载 2 笔，2 运行中' && qa('.mt-progress .is-waiting').length===2,'both meters');
   check(card(dsh.session_id).querySelector('.is-waiting.mt-activity').textContent.includes('等待 DSH'),'honest waiting');
   const reading=()=>check(feed.firstElementChild===first && scroll.scrollTop===170 && out.scrollTop===48 &&
     card(codex.session_id).getAttribute('aria-pressed')==='true',['Codex node, selection and scroll',feed.firstElementChild===first,scroll.scrollTop,out.scrollTop,card(codex.session_id).getAttribute('aria-pressed')].join(' '));
@@ -457,7 +457,7 @@ async function run(){
     }
   }
   check(card('later')===list.firstElementChild && card('older-31')===list.lastElementChild,'large deck order');
-  check(q('#multi-deck-summary').textContent==='共 32 笔，1 运行中，30 已完成，1 已中止','status summary');
+  check(q('#multi-deck-summary').textContent==='已加载 32 笔，1 运行中，30 已完成，1 已中止','status summary');
   check(list.clientHeight<=36 && qa('.mt-card').filter(c=>c.offsetHeight).length===1,'compact list');
   expand.click();
   check(deck.classList.contains('is-deck-expanded') && expand.getAttribute('aria-expanded')==='true' &&
@@ -474,7 +474,7 @@ async function run(){
   check(deck.classList.contains('is-deck-expanded'),'expanded across polls');
   expand.click();
   check(!deck.classList.contains('is-deck-expanded') && expand.getAttribute('aria-expanded')==='false' &&
-    expand.textContent==='展开全部' && list.clientHeight<=36,'collapse');
+    expand.textContent==='展开本页' && list.clientHeight<=36,'collapse');
 
   const menu=q('#conversation-menu'), stop=q('[data-menu-stop]'), del=q('[data-menu-delete]');
   const menuFor=(id,container)=>q('#'+container+' [data-more-session="'+id+'"]').click();

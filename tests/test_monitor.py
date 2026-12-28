@@ -1093,8 +1093,17 @@ class MonitorTests(unittest.TestCase):
                               VALUES (?,?,?,?,'read-only','low','','codex','completed',?,?,?,?)""",
                            ("job-"+cid,cid,"task-"+cid,"/workspace/"+cid,ts,ts,ts,json.dumps({"session_id":"shared"})))
         scoped = server.open_codex_monitor(conversation_id="A").structuredContent
-        self.assertEqual([(s["session_id"], s["dispatch_ids"]) for s in scoped["sessions"]], [("shared", ["job-A"])])
-        self.assertEqual([t["final_message"] for t in scoped["sessions"][0]["turns"]], ["reply-A"])
+        # B now manages the native session. A keeps an audit row in history,
+        # without a second current-task card or access to B's reply.
+        self.assertEqual((scoped["deck_total"], scoped["history_total"], scoped["sessions"]), (0, 0, []))
+        audit = server.get_codex_state(conversation_id="A", all_history=True, history_page=0,
+                                      session_id="shared", dispatch_id="job-A").structuredContent
+        self.assertEqual({tuple(key) for key in audit["history_keys"]},
+                         {("codex","A","shared"),("codex","B","shared"),("codex","","independent")})
+        detail = self.dashboard.session_detail("shared","job-A","codex","A")
+        self.assertEqual([(s["session_id"], s["dispatch_ids"]) for s in detail["sessions"]], [("shared", ["job-A"])])
+        self.assertEqual([t["final_message"] for t in detail["sessions"][0]["turns"]], ["reply-A"])
+        self.assertNotIn("reply-B", json.dumps(detail))
         self.assertNotIn("reply-B", json.dumps(scoped))
         self.assertEqual(server.open_codex_monitor().structuredContent["sessions"], [])
         self.assertEqual(server.get_codex_state().structuredContent["sessions"], [])
@@ -1282,7 +1291,7 @@ if sys.argv[1] != 'child':
         unchanged = server.get_codex_state(updated.structured_content['fingerprint'])
         self.assertFalse(unchanged.structured_content['changed'])
         self.assertEqual(unchanged.content[0].text, 'unchanged')
-        with patch.object(self.dashboard, 'build_state', side_effect=OSError):
+        with patch.object(self.dashboard, '_build_state', side_effect=OSError):
             for result in (server.open_codex_monitor(conversation_id='A'), server.get_codex_state(all_history=True)):
                 self.assertTrue(result.is_error)
                 self.assertEqual(result.structured_content, {'error': result.content[0].text})
@@ -1431,7 +1440,7 @@ if sys.argv[1] != 'child':
             for result in (server.open_codex_monitor('a', 'b'), server.get_codex_state(), server.get_codex_state(old)):
                 self.assertTrue(result.isError)
                 self.assertIn('byte budget', result.structuredContent['error'])
-        with patch.object(self.dashboard, 'build_state', side_effect=OSError('read failed')):
+        with patch.object(self.dashboard, '_build_state', side_effect=OSError('read failed')):
             self.assertTrue(server.open_codex_monitor(conversation_id='A').isError)
             self.assertTrue(server.get_codex_state(all_history=True).isError)
         self.assertTrue(server.open_codex_monitor().structuredContent['changed'])
@@ -2020,7 +2029,8 @@ assert.match(feed.innerHTML, /data-key="dispatch:job:cancel:token" open/);
 assert.match(feed.innerHTML, /data-key="dispatch:job:worktree" open/);
 assert.match(feed.innerHTML, /2 个文件/);
 assert.ok(feed.innerHTML.includes('<p>' + 'a'.repeat(419) + '…</p>'));
-assert.ok(feed.innerHTML.includes('<pre class="prompt-full">' + longPrompt + '</pre>'));
+assert.ok(!feed.innerHTML.includes('<pre class="prompt-full">'));
+assert.ok(feed.innerHTML.includes('class="more-prompt"'));
 context.app = null;
 context.document.querySelectorAll = () => [];
 assert.equal(context.formatRichText('hello\n- \nnext'), '<p>hello<br />-<br />next</p>');

@@ -1277,7 +1277,7 @@ def _session_snapshot(sid, did, executor, conversation=""):
         by_id = {d["dispatch_id"]: d for d in recent}
         # Retain the launcher token on active turns, but prefer the native binding.
         for item in _launcher_snapshot(DISPATCH_LOG, _dispatch_log_stat()):
-            if item.get("session_id") == sid or item.get("dispatch_id") in by_id:
+            if item.get("session_id") == sid or item.get("dispatch_id") in by_id or item.get("dispatch_id") == sid:
                 entry = dict(item)
                 native = by_id.get(item.get("dispatch_id"))
                 if native:
@@ -1287,7 +1287,10 @@ def _session_snapshot(sid, did, executor, conversation=""):
         threads, _ = _collect_exec_threads(0, {sid}, scan_sessions=False, owned=owned_rollouts(recent))
     # A limit of zero asks merge_sessions to read only explicit identifiers and
     # siblings on that native session. Preserve the conversation filter on scoped reads.
-    state = _build_state(1, sid, did, conversation, "", selection=(threads, {did or sid}, launches, 0), detail=True)
+    requested = {did or sid}
+    if executor == "codex":
+        requested.update(d["dispatch_id"] for d in launches if d.get("dispatch_id") and d.get("session_id") == sid)
+    state = _build_state(1, sid, did, conversation, "", selection=(threads, requested, launches, 0), detail=True)
     state["sessions"] = [s for s in state["sessions"] if s["session_id"] == sid
                          and (s.get("executor") or "codex") == executor
                          and (not did or did in s.get("dispatch_ids", []))]
@@ -1299,7 +1302,6 @@ def _session_snapshot(sid, did, executor, conversation=""):
 def text_snapshot(sid, did, conversation):
     # A DSH job owns its text directly. Native Codex text can differ from the
     # dispatch preview, so match only the requested rollout and its launchers.
-    executor = "codex"
     if did:
         with routing.connection() as db:
             if db:
@@ -1315,7 +1317,11 @@ def text_snapshot(sid, did, conversation):
                         raise ValueError("Wrong session")
                     return {"sessions": [dict(session_id=sid, turns=[dict(turn_id=did, dispatch_id=did,
                         prompt=row[2], final_message=trace.get("final_message", ""))])]}
-    return _session_snapshot(sid, did, executor, conversation)
+    return _session_snapshot(sid, did, "codex", conversation)
+
+
+def page_stamp(files, changes=None):
+    return history_page.source_stamp(files, routing.session_routes.title_stamp(), changes)
 
 
 def task_page(**options):
@@ -1351,7 +1357,7 @@ def _build_state(limit, include_session_id, include_dispatch_id, conversation, q
                 entry["native_turn_id"] = record["native_turn_id"]
     target_sids = dispatch_session_ids(dispatches, include_session_id, include_dispatch_id)
     legacy = legacy_dispatch.conversation_launches(conversation) if conversation else None
-    if conversation and not detail:
+    if conversation and not detail and (selection is None or not catalog):
         with routing.connection() as db:
             own_ids = {row[0] for row in db.execute("SELECT id FROM jobs WHERE conversation=?", (conversation,))} if db else set()
         own_ids.update(item.dispatch for item in legacy)
@@ -1610,6 +1616,8 @@ def _build_state(limit, include_session_id, include_dispatch_id, conversation, q
             session["status"] = "completed"
     if not conversation:
         legacy_dispatch.attach(sessions)
+    if catalog or detail:
+        sessions = history_page.native_rows(sessions, fmt_ts)
     old_running = {r.get("dispatch_id") for r in dispatches if r.get("status") == "running"
                    and not r.get("from_job") and not r.get("run_token")}
     if old_running:
@@ -1703,8 +1711,8 @@ def _build_state(limit, include_session_id, include_dispatch_id, conversation, q
         else:
             sessions = [s for s in sessions if matches(s)]
     sessions.sort(key=history_page.order)
-    visible = sessions if catalog else sessions[:limit]
-    for session in (() if catalog else sessions[limit:]):
+    visible = sessions if catalog or detail else sessions[:limit]
+    for session in (() if catalog or detail else sessions[limit:]):
         if ((include_session_id and session["session_id"] == include_session_id) or
                 (include_dispatch_id and (session["session_id"] == include_dispatch_id or
                                           include_dispatch_id in session["dispatch_ids"]))):
@@ -1869,7 +1877,7 @@ def conversation_fingerprint(conversation, session_id="", dispatch_id=""):
         related = _related_revisions(db, conversation)
         compact = "json_extract(context_action,'$.state')" if version >= 16 else "NULL"
         rows = db.execute(f"""SELECT id,executor,status,updated,attempt_id,cancel_requested,interaction_revision,
-            native_rollout_path,coalesce(native_session_id,json_extract(trace,'$.session_id'),resume),native_turn_id,
+            native_rollout_path,coalesce(native_session_id,json_extract(trace,'$.session_id'),resume),native_turn_id,started,
             {routing.followup_mode_column(db)},{compact} FROM jobs WHERE conversation=? ORDER BY id""", (conversation,)).fetchall() if db else []
     ids = {r[0] for r in rows} | {item.dispatch for item in legacy}
     sessions = {r[8] for r in rows if r[1] == "codex" and r[8]} | {item.session for item in legacy}
@@ -2271,14 +2279,15 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 deck_page = int(get("deck_page")) if re.fullmatch(r"\d{1,6}", get("deck_page")) else 0
                 revision = get("list_revision")[:32]
                 files = conversation_fingerprint(scope, sid, did) if scope else compute_fingerprint(sid, did)
-                stamp = hashlib.sha256(json.dumps([files, routing.session_routes.title_stamp()]).encode()).hexdigest()
+                changes = {}
+                stamp = page_stamp(files, changes)
                 fp = hashlib.sha256(json.dumps([language, query, sid, did, selected, preview, limit, page, scope,
                     deck_page, revision, get("focus_executor"), get("focus_owner"), get("anchor"), stamp]).encode()).hexdigest()
                 if fp == get("last_fingerprint"):
                     data = {"language": language, "changed": False, "fingerprint": fp, "server_time_ms": routing.now_ms()}
                 else:
                     if page is not None:
-                        data = task_page(stamp=stamp, conversation=scope, deck=selected, query=query, page=page,
+                        data = task_page(stamp=stamp, changes=changes, conversation=scope, deck=selected, query=query, page=page,
                                          limit=limit, sid=sid, did=did, deck_page=deck_page, list_revision=revision,
                                          focus_executor=get("focus_executor"), focus_owner=get("focus_owner"),
                                          anchor=get("anchor")[:512])

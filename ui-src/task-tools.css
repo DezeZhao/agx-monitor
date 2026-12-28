@@ -558,3 +558,11 @@
 .dsh-reader { scroll-margin-top:10px; }
 .dsh-reader-pages { display:flex; flex-wrap:wrap; gap:6px; margin-block:6px; }
 .dsh-reader-pages .older-events { margin:0; width:auto; }
+
+.history-pager { flex-wrap: wrap; padding: 4px 0; gap: 2px 8px; font-variant-numeric: tabular-nums; }
+.history-pager .history-more { min-width: auto; padding-inline: 7px; line-height: 26px; color: var(--ag-accent); }
+#deck-pages .history-pager { padding: 0 0 4px; justify-content: flex-start; }
+#multi-task-deck .mt-deck-head { flex-wrap: wrap; }
+#multi-task-deck #multi-deck-summary { flex: 1 0 80px; }
+#multi-task-deck .session-owner { max-width: 35%; }
+.receipt-policy { font-size: 11px; color: var(--ink-2); white-space: nowrap; }

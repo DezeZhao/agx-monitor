@@ -170,11 +170,11 @@ def _panel_context(conversation, cwd=""):
     return context
 
 
-def _source_stamp(session_id, dispatch_id, conversation):
+def _source_stamp(session_id, dispatch_id, conversation, changes=None):
     args = (session_id, dispatch_id) if session_id or dispatch_id else ()
     files = (dashboard_server_loader.conversation_fingerprint(conversation, *args) if conversation
              else dashboard_server_loader.compute_fingerprint(*args))
-    return hashlib.sha256(json.dumps([files, routing.session_routes.title_stamp()]).encode()).hexdigest()
+    return dashboard_server_loader.page_stamp(files, changes)
 
 
 def _fingerprint(limit, session_id, dispatch_id, context=None, conversation="", *, stamp=""):
@@ -338,9 +338,9 @@ def open_codex_monitor(
     except Exception as exc:
         return _state_error(exc)
     sessions = state.get("sessions", [])
-    running = sum(1 for s in sessions if s.get("status") == "running")
+    running = state.get("deck_status_counts", {}).get("running", sum(1 for s in sessions if s.get("status") == "running"))
     latest_model = sessions[0].get("model", "-") if sessions else "-"
-    summary = f"Codex Monitor ready ({len(sessions)} session(s), {running} running, latest model: {latest_model})."
+    summary = f"Codex Monitor ready ({state.get('deck_total', len(sessions))} session(s), {running} running, latest model: {latest_model})."
     return CallToolResult(
         content=[TextContent(type="text", text=summary)],
         structuredContent=state,
@@ -719,11 +719,11 @@ def get_codex_state(
     overview_owner: Annotated[str, Field(description="Preferred chat in the unbound overview when no task needs a choice.")] = "",
     browse_owner: Annotated[str, Field(description="Read-only task list to include in All history, independent of the host chat.")] = "",
     history_page: Annotated[int | None, Field(description="Zero-based history page. Selection and active chat cards stay visible.", ge=0, le=999999)] = None,
-    deck_page: Annotated[int, Field(ge=0, le=999999)] = 0,
-    list_revision: Annotated[str, Field(max_length=32)] = "",
-    anchor: Annotated[str, Field(max_length=512)] = "",
-    focus_executor: Literal["", "codex", "dsh"] = "",
-    focus_owner: Annotated[str, Field(max_length=128)] = "",
+    deck_page: Annotated[int, Field(description="Chat card page in search or all history, zero-based.", ge=0, le=999999)] = 0,
+    list_revision: Annotated[str, Field(description="Ordered list revision to retain while browsing later pages.", max_length=32)] = "",
+    anchor: Annotated[str, Field(description="First visible row key encoded as JSON for recovering expired pages.", max_length=512)] = "",
+    focus_executor: Annotated[Literal["", "codex", "dsh"], Field(description="Executor of the selected history row.")] = "",
+    focus_owner: Annotated[str, Field(description="Original chat on the selected row, independent of read scope.", max_length=128)] = "",
     detail_executor: Annotated[Literal["", "codex", "dsh"], Field(description="Return just the selected session detail, without rebuilding history.")] = "",
 ) -> CallToolResult:
     try:
@@ -754,7 +754,8 @@ def get_codex_state(
         paging = (dict(deck_page=deck_page, list_revision=list_revision, anchor=anchor,
                        focus_executor=focus_executor, focus_owner=focus_owner)
                   if history_page is not None or include_conversation_tasks else None)
-        stamp = _source_stamp(session_id, dispatch_id, scope)
+        changes = {}
+        stamp = _source_stamp(session_id, dispatch_id, scope, changes)
         fp = _fingerprint(limit, session_id, dispatch_id, [context, deck, paging] if paging else context, scope, stamp=stamp)
         if fp == last_fingerprint:
             payload = {"language": preferred_language(), "changed": False, "fingerprint": fp,
@@ -764,7 +765,7 @@ def get_codex_state(
             return CallToolResult(content=[TextContent(type="text", text="unchanged")], structuredContent=payload)
         state = _compact_state(limit=limit, session_id=session_id, dispatch_id=dispatch_id, fingerprint=fp, context={**context, "runtime": runtime},
                                conversation=scope, query=query, empty=not cid and not all_history, deck_conversation=deck,
-                               preview_history=preview_history, history_page=history_page, paging=paging, stamp=stamp)
+                               preview_history=preview_history, history_page=history_page, paging=({**paging, "changes": changes} if paging else None), stamp=stamp)
     except Exception as exc:
         return _state_error(exc)
     return CallToolResult(
