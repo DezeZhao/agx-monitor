@@ -1,8 +1,8 @@
 # 更新日志 / Changelog
 
-[v2.8.12](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.12) | [v2.8.11](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.11) | [历史版本 / Earlier releases](https://github.com/Lyl101010/antigravity-codex-monitor/releases)
+[v2.8.14](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.14) | [v2.8.13](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.13) | [v2.8.12](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.12) | [v2.8.11](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.11) | [历史版本 / Earlier releases](https://github.com/Lyl101010/antigravity-codex-monitor/releases)
 
-## v2.8.14 开发版 / Unreleased
+## v2.8.14
 
 [#124](https://github.com/Lyl101010/antigravity-codex-monitor/issues/124) 中止 DSH 派单时按执行编号核对父回合与子代理，等待收尾期间保留写入占用。首单结束后，原聊天可以单停本轮、暂停指定计划或一起执行。普通续接最多等待 120 秒，保留无法确认来源的输入。监听器退出或停止推进后会尝试恢复，慢发送不再让其他空闲聊天排队等待同一条发送命令。
 

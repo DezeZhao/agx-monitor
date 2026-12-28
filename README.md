@@ -2,7 +2,7 @@
 
 **简体中文** · [English](./README.en.md) · [🎮 在线交互试玩（免安装）](https://lyl101010.github.io/antigravity-codex-monitor/)
 
-[![Version](https://img.shields.io/badge/version-2.8.14--dev-3D6470.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.8.14-3D6470.svg)](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.14)
 [![GitHub stars](https://img.shields.io/github/stars/Lyl101010/antigravity-codex-monitor?style=flat-square)](https://github.com/Lyl101010/antigravity-codex-monitor/stargazers)
 [![Antigravity](https://img.shields.io/badge/Antigravity-2.x%20MCP%20App-C96442.svg)](#快速安装新用户)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-4B5563.svg)](#快速安装新用户)
@@ -30,7 +30,7 @@
 
 ---
 
-## v2.8.14 开发版（未发布）
+## v2.8.14
 
 针对 [#124](https://github.com/Lyl101010/antigravity-codex-monitor/issues/124)，中止 DSH 派单时会核对本次执行启动的子代理。父回合先结束时也会继续跟踪子代理。看到「中止未确认」时，先检查原 DSH 宿主，暂时不要让另一条任务接手写入。
 

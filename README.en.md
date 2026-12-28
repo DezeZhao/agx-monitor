@@ -2,7 +2,7 @@
 
 [简体中文](./README.md) · **English** · [🎮 Live Interactive Demo (No Install)](https://lyl101010.github.io/antigravity-codex-monitor/?lang=en)
 
-[![Version](https://img.shields.io/badge/version-2.8.14--dev-3D6470.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.8.14-3D6470.svg)](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.14)
 [![GitHub stars](https://img.shields.io/github/stars/Lyl101010/antigravity-codex-monitor?style=flat-square)](https://github.com/Lyl101010/antigravity-codex-monitor/stargazers)
 [![Antigravity](https://img.shields.io/badge/Antigravity-2.x%20MCP%20App-C96442.svg)](#quick-install-new-users)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-4B5563.svg)](#quick-install-new-users)
@@ -30,7 +30,7 @@ During a task, the panel reads local state about every 0.8 seconds. When idle, i
 
 ---
 
-## v2.8.14 development preview (unreleased)
+## v2.8.14
 
 For [#124](https://github.com/Lyl101010/antigravity-codex-monitor/issues/124), stopping a DSH dispatch now covers the subagents it started, even after the parent turn ends. If the panel says “Stop unconfirmed”, check the original DSH host before allowing another writer to take over.
 
