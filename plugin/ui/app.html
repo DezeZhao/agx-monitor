@@ -2648,6 +2648,13 @@ html[lang="en"] #model-settings[data-executor="dsh"] {
 #multi-task-deck .session-owner { max-width: 35%; }
 .receipt-policy { font-size: 11px; color: var(--ink-2); white-space: nowrap; }
 
+/* Skip layout of offscreen task bodies while retaining the real buttons,
+   focus order and scrollbar geometry on long pages. */
+.mt-card, .conversation-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 52px;
+}
+
 .question-badge {
   display: inline-flex;
   flex: none;

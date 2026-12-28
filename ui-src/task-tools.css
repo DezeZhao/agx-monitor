@@ -566,3 +566,10 @@
 #multi-task-deck #multi-deck-summary { flex: 1 0 80px; }
 #multi-task-deck .session-owner { max-width: 35%; }
 .receipt-policy { font-size: 11px; color: var(--ink-2); white-space: nowrap; }
+
+/* Skip layout of offscreen task bodies while retaining the real buttons,
+   focus order and scrollbar geometry on long pages. */
+.mt-card, .conversation-row {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto 52px;
+}

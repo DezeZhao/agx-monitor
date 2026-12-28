@@ -163,4 +163,3 @@ async function run(){
 }
 """ + END
         self.assertEqual(exercise_panel(PANEL, page), "passed")
-
