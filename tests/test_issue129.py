@@ -85,6 +85,18 @@ class TaskPages(unittest.TestCase):
         self.assertNotIn("private", json.dumps(result))
         self.assertEqual(self.read(query="response 1")["history_total"], 1)
 
+    def test_history_resolves_external_root_only_for_possible_external_chats(self):
+        import dispatch_workspace as ws
+        root = self.host.path / "scratch"
+        outside = self.host.path / "external"
+        with patch.object(ws, "external_root", return_value=outside) as resolve:
+            self.assertFalse(ws.scratch_session(root / "project", root))
+            self.assertTrue(ws.scratch_session(root / "codex-tasks" / "task-1", root))
+            self.assertTrue(ws.scratch_session(root / "conversations" / "chat-1", root))
+            resolve.assert_not_called()
+            self.assertTrue(ws.scratch_session(outside / "conversations" / "chat-1", root))
+            resolve.assert_called_once_with()
+            self.assertFalse(ws.scratch_session(outside / "other" / "chat-1", root))
 
     def test_mixed_rows_handoff_and_unbound_launches(self):
         self.seed(6)

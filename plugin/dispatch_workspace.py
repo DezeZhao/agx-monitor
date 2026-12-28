@@ -55,8 +55,12 @@ def scratch_session(path, root):
     path = workspace_path(path)
     if path == root:
         return True
-    return ((path.parent in (root / "codex-tasks", root / "dsh-tasks") and path.name.startswith("task-"))
-            or (path.parent in (root / "conversations", external_root() / "conversations") and path.name.startswith("chat-")))
+    # History checks every workspace. Resolve the external directory only for
+    # conversation paths that might actually be managed there.
+    if path.name.startswith("task-"):
+        return path.parent in (root / "codex-tasks", root / "dsh-tasks")
+    return path.name.startswith("chat-") and (
+        path.parent == root / "conversations" or path.parent == external_root() / "conversations")
 
 
 def load_codex_dispatches(path):
