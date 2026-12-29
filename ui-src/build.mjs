@@ -209,6 +209,13 @@ const css = `
 .major-upgrade { background: var(--ag-soft); }
 .major-upgrade strong { display: block; }
 .release-dialog { width: min(390px,calc(100% - 24px)); }
+#tools-dialog { width:min(430px,calc(100% - 24px)); max-height:calc(100dvh - 28px); overflow-y:auto; font:13px/1.6 var(--sans); overflow-wrap:anywhere; }
+#tools-dialog h2 { font:600 19px/1.4 var(--sans); margin:0 0 12px; }
+#tools-dialog p { margin:9px 0; color:var(--ink-2); }
+#tools-dialog summary { cursor:pointer; }
+#tools-list,#tools-steps { white-space:pre-wrap; user-select:text; font:12px/1.65 var(--mono,monospace); margin:8px 0; }
+#tools-steps { padding:10px; border-radius:10px; background:var(--surface-subtle); }
+#tools-dialog .release-buttons { margin-top:12px; }
 .release-edition, .release-section, .release-buttons { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .release-edition { color: var(--ink-2); font: 600 12px/1.5 var(--sans); }
 .release-edition small { font: 11px/1.5 var(--sans); }
@@ -564,12 +571,12 @@ html, body {
 }
 .bubble-right { border-radius: 16px 4px 16px 16px; }
 .bubble-left { border-radius: 4px 16px 16px 16px; margin-left: 40px; width: calc(100% - 40px); }
-.more-prompt { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 7px; }
-.more-prompt summary {
-  cursor: pointer; font-size: 11.5px; color: var(--ag-accent); font-weight: 500;
-  list-style: none; user-select: none;
+.more-prompt {
+  display: block; width: 100%; margin-top: 8px; padding: 7px 0 2px; text-align: start;
+  background: none; border: 0; border-top: 1px solid var(--border);
+  cursor: pointer; font: 500 12px/1.5 var(--sans); color: var(--ag-accent);
 }
-.more-prompt summary::-webkit-details-marker { display: none; }
+.more-prompt:hover { text-decoration: underline; }
 .prompt-full {
   margin: 8px 0 0; padding: 10px 12px; border-radius: 9px;
   background: var(--surface); border: 1px solid var(--border);
@@ -994,6 +1001,7 @@ ${dshLicense}
           <span id="more-wrap"><button type="button" id="more-btn" class="icon-btn" aria-label="更多操作" aria-haspopup="menu" aria-controls="more-menu" aria-expanded="false">⋯</button>
             <span id="more-menu" role="menu" aria-label="更多操作" hidden>
               <button role="menuitem" type="button" id="menu-check-update" title="检查插件更新" hidden>${toolbarIcon('M2 10a8 8 0 1 0 16 0 8 8 0 1 0-16 0M10 14V6m-3.5 3.5L10 6l3.5 3.5')}检查更新</button>
+              <button role="menuitem" type="button" id="menu-tools" aria-haspopup="dialog" aria-controls="tools-dialog" hidden>${toolbarIcon('M3 5h14M3 10h14M3 15h14M7 3v4m6 1v4m-5 1v4')}工具加载与恢复</button>
               <button role="menuitem" type="button" id="native-entry" hidden aria-haspopup="dialog">${toolbarIcon('M4 5h9a5 5 0 0 1 0 10H8M8 1 4 5l4 4')}<span></span></button>
               <button role="menuitem" type="button" id="inspection-entry" hidden aria-haspopup="dialog" aria-controls="inspection-dialog"><svg viewBox="100 140 900 790" aria-hidden="true"><path fill="currentColor" d="${dshSilhouette}"/></svg><span></span><small></small></button>
               <button role="menuitem" type="button" id="menu-export-all" data-export-all aria-haspopup="dialog" hidden>${toolbarIcon('M10 2.5v10m-4-4 4 4 4-4M3 13v3.5h14V13')}导出整个 Antigravity 对话</button>
@@ -1051,8 +1059,9 @@ ${dshLicense}
     <div id="single-owner" hidden><button type="button" id="single-heading" aria-controls="task-picker" aria-expanded="false"></button><span class="session-owner"></span></div>
     <section id="multi-task-deck" aria-labelledby="mt-heading" hidden>
       <div class="mt-deck-head"><button type="button" id="mt-heading" aria-controls="task-picker" aria-expanded="false">本对话任务</button><span id="multi-deck-summary"></span><span id="session-owner" class="session-owner" hidden></span>
-        <button id="mt-expand-btn" type="button" aria-controls="multi-deck-list" aria-expanded="false" hidden>展开全部</button>
+        <button id="mt-expand-btn" type="button" aria-controls="multi-deck-list" aria-expanded="false" hidden>展开本页</button>
       </div>
+      <div id="deck-pages" hidden></div>
       <div id="multi-deck-list" class="mt-deck-list"></div>
       <div id="mt-divider" role="separator" aria-orientation="horizontal" aria-valuemin="56" tabindex="0" aria-label="调整任务列表高度" title="上下拖动调整高度，双击重置"></div>
     </section>
@@ -1064,6 +1073,20 @@ ${dshLicense}
     <div id="release-update" class="update-bar" role="status" hidden>
       <span id="release-message"></span><button type="button" id="release-action" hidden></button>
     </div>
+    <dialog id="tools-dialog" class="choice" aria-labelledby="tools-title">
+      <h2 id="tools-title">工具加载与恢复</h2>
+      <strong id="tools-count"></strong>
+      <p id="tools-status"></p>
+      <details id="tools-details"><summary>查看本地工具名单</summary><div id="tools-list"></div></details>
+      <p>在解压的安装包目录中检查或预览设置。确认后在第二条命令末尾加 --apply，再手动刷新 Monitor。</p>
+      <div id="tools-steps" tabindex="0"></div>
+      <p id="tools-hint"></p>
+      <div id="tools-feedback" role="status"></div>
+      <div class="release-buttons">
+        <button type="button" class="release-later" id="tools-close">关闭</button>
+        <button type="button" class="release-install" id="tools-copy">复制检查和预览命令</button>
+      </div>
+    </dialog>
     <dialog id="release-dialog" class="choice release-dialog" aria-labelledby="release-label release-title">
       <div class="release-edition"><span id="release-label">Monitor 有新版本</span><small id="release-current"></small></div>
       <h2 id="release-title" tabindex="-1" autofocus></h2>

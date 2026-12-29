@@ -50,7 +50,7 @@ jobs:
         working-directory: ui-src
       - run: git diff --exit-code -- plugin/ui/app.html
       - name: Require the browser tests on macOS
-        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/codex/monitor-2811' || github.ref == 'refs/heads/codex/monitor-105-114' || github.ref == 'refs/heads/codex/monitor-2813' || github.ref == 'refs/heads/codex/monitor-2814')
+        if: runner.os == 'macOS' && github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/codex/monitor-2811' || github.ref == 'refs/heads/codex/monitor-105-114' || github.ref == 'refs/heads/codex/monitor-2813' || github.ref == 'refs/heads/codex/monitor-2814' || github.ref == 'refs/heads/codex/monitor-2815')
         run: |
           if ! PYTHONPATH=tests python -c 'from test_multitask_ui import chromium; assert chromium()'; then
             export PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/browsers"
@@ -74,7 +74,7 @@ jobs:
           python install.py uninstall --target-dir "$target"
 
   native:
-    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/codex/monitor-2811' || github.ref == 'refs/heads/codex/monitor-105-114' || github.ref == 'refs/heads/codex/monitor-2813' || github.ref == 'refs/heads/codex/monitor-2814')
+    if: github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/codex/monitor-2811' || github.ref == 'refs/heads/codex/monitor-105-114' || github.ref == 'refs/heads/codex/monitor-2813' || github.ref == 'refs/heads/codex/monitor-2814' || github.ref == 'refs/heads/codex/monitor-2815')
     strategy:
       fail-fast: false
       matrix:
@@ -160,7 +160,7 @@ jobs:
             test_v284.NativeGoals test_v285.DshNative
 
   candidate:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/monitor-2814'
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/codex/monitor-2815'
     strategy:
       fail-fast: false
       matrix:
@@ -191,10 +191,10 @@ jobs:
           python -m pip install --require-hashes -r .github/requirements-ci.txt
           npm ci --prefix .github/native-ci --ignore-scripts --no-audit --no-fund
           node -p "require('node:path').resolve('.github/native-ci/node_modules/.bin')" >> "$GITHUB_PATH"
-      - name: Verify 2.8.13 upgrade, rollback and reinstall from the candidate ZIP
+      - name: Verify tool loading, upgrade, rollback and reinstall from the candidate ZIP
         run: |
           python scripts/package_release.py HEAD "$RUNNER_TEMP/packages"
-          python -u tests/upgrade_2814.py "$RUNNER_TEMP/packages/antigravity-codex-monitor-v2.8.14.zip"
+          python -u tests/upgrade_2815.py "$RUNNER_TEMP/packages/antigravity-codex-monitor-v2.8.15.zip"
       - name: Verify dispatch stop, writes, retries and real resume deadlines
         if: success() || failure()
         run: |

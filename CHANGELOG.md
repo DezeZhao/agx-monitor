@@ -2,6 +2,30 @@
 
 [v2.8.14](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.14) | [v2.8.13](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.13) | [v2.8.12](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.12) | [v2.8.11](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.11) | [历史版本 / Earlier releases](https://github.com/Lyl101010/antigravity-codex-monitor/releases)
 
+## v2.8.15（未发布 / Unreleased）
+
+[#119](https://github.com/Lyl101010/antigravity-codex-monitor/issues/119) [@gxxc](https://github.com/gxxc) 在 [#132](https://github.com/Lyl101010/antigravity-codex-monitor/pull/132) 贡献了实验性的精简终态回执，默认关闭。在 `CODEX_HOME` 下创建内容为 `1` 的 `monitor-brief.flag` 可开启。环境变量 `ANTIGRAVITY_MONITOR_BRIEF_RECEIPT` 优先，仅 `1`、`true`、`on`、`yes` 开启。写入任务超过 2300 字符、只读任务超过 4000 字符时保留首尾并另存全文。有待答问题或全文保存失败时沿用标准回执。
+
+Thanks to [@gxxc](https://github.com/gxxc) for the opt-in brief terminal receipts in [#132](https://github.com/Lyl101010/antigravity-codex-monitor/pull/132). To enable them, write `1` to `monitor-brief.flag` in `CODEX_HOME`. The environment variable `ANTIGRAVITY_MONITOR_BRIEF_RECEIPT` takes precedence. Only `1`, `true`, `on` and `yes` enable the feature. Write replies over 2,300 characters and read-only replies over 4,000 use excerpts with a separate full file. Open questions or a failed full save use the standard receipt.
+
+[#127](https://github.com/Lyl101010/antigravity-codex-monitor/issues/127) 默认仅预加载派单和续接，其余 14 项按需加载。升级时迁移 v2.8.13 和 v2.8.14 的旧默认配置，支持保留和撤销。如果工具从宿主清单消失，可通过面板或安装包检查加载设置，用 `doctor --host` 核对裁剪情况。
+
+[#120](https://github.com/Lyl101010/antigravity-codex-monitor/issues/120) 按需调用首次传对象，兼容已到达钩子的历史文本。拒绝混用外壳和未知字段，保留原聊天绑定与授权检查。宿主可能在调用钩子前拒绝字符串，遇到投递结果不明时先核对原回执。
+
+[#128](https://github.com/Lyl101010/antigravity-codex-monitor/issues/128) 运行任务按最新一轮开始时间排序。长派单单击展开，全文原位替换预览。DSH 按每轮实际记录显示回执策略。
+
+[#129](https://github.com/Lyl101010/antigravity-codex-monitor/issues/129) 卡片、侧栏与弹窗共享本对话页码和总数，选中页外任务时仍保留整页。历史和搜索单独计数。翻页复用按会话合并的摘要，选中时再加载详情。
+
+[#130](https://github.com/Lyl101010/antigravity-codex-monitor/issues/130) 派单和续接向宿主直接声明 9 处可选字符串枚举，沿用原有参数校验和默认值。更新预加载用量估算。
+
+[#131](https://github.com/Lyl101010/antigravity-codex-monitor/issues/131) 始终原地和始终 Worktree 支持 Codex 与 DSH 在同一目录并行读写，覆盖跨聊天和普通文件夹。工作树快照全部准备好后，其他聊天即可在源目录写入，无需等待工作树任务结束。智能决定继续按占用情况隔离新写单。同一原生会话、快照源目录和旧启动器的安全检查独立生效。
+
+Dispatch and continuation now publish nine optional string enums directly and retain server-side validation. In-place and Worktree allow parallel reads and writes across chats and executors, including in plain folders. Once all snapshots are ready, other chats can write to the source directory while worktree jobs continue. Auto still isolates busy Git projects. Native sessions and worktree snapshots keep their existing protections.
+
+Running tasks now follow the start time of the latest round. A single click replaces the request preview with the full text. DSH labels reflect the stored receipt policy for each round. Chat cards, the sidebar and the picker share the same total and page. History and search counts stay independent. Paging reuses session summaries and fetches the selected log separately.
+
+Only submit and continue preload by default. The other 14 tools use object input on demand. Existing stock all-preloaded settings can be kept or restored. The panel and installer provide loading checks and recovery instructions. The hook accepts legacy text when delivered, and both routes validate fields before dispatch. A host can reject strings before invoking the hook.
+
 ## v2.8.14
 
 [#124](https://github.com/Lyl101010/antigravity-codex-monitor/issues/124) 中止 DSH 派单时按执行编号核对父回合与子代理，等待收尾期间保留写入占用。首单结束后，原聊天可以单停本轮、暂停指定计划或一起执行。普通续接最多等待 120 秒，保留无法确认来源的输入。监听器退出或停止推进后会尝试恢复，慢发送不再让其他空闲聊天排队等待同一条发送命令。

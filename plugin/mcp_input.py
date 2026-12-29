@@ -39,6 +39,19 @@ def decode_object(value):
     raise ValueError("Expected a JSON object")
 
 
+def _native_property(field):
+    # Eager declarations can express an optional enum by omission. Keep the
+    # nullable version on the SDK tool for existing clients that send null.
+    options = field.get("anyOf", ())
+    if len(options) != 2 or {"type": "null"} not in options or field.get("default") is not None:
+        return field
+    for option in options:
+        if option.get("type") == "string" and "enum" in option:
+            result = {k: v for k, v in field.items() if k not in ("anyOf", "default")}
+            return {**option, **result}
+    return field
+
+
 def native_schema(schema):
     """Accept a saved payload on the *same* tool, before host type checking.
 
@@ -48,13 +61,15 @@ def native_schema(schema):
     result = dict(schema)
     # The desktop host can validate its own display label against the tool
     # schema before running PreToolUse, even when the SDK permits extra keys.
-    result["properties"] = dict(schema["properties"], toolSummary={
-        "type": "string", "description": "Optional Antigravity display label. Ignored by Monitor.",
+    required = result.pop("required", [])
+    properties = {key: field if key in required else _native_property(field)
+                  for key, field in schema["properties"].items()}
+    result["properties"] = dict(properties, toolSummary={
+        "type": "string", "description": "Host display label only. Omit from lazy calls.",
     }, Arguments={
-        "description": "Only for an existing payload. Pass the complete fields as an object or JSON text, without other fields.",
+        "description": "Native only. Object or JSON text alone. Never nest this key inside call_mcp_tool.Arguments.",
         "anyOf": [{"type": "object"}, {"type": "string"}],
     })
-    required = result.pop("required", [])
     if required:
         result["anyOf"] = [{"required": required}, {"required": ["Arguments"]}]
     return result
@@ -72,9 +87,19 @@ def unpack_native(args):
 
 def validated_fields(args, schema):
     """Check the original named-field contract, including types inside text."""
-    from jsonschema import Draft202012Validator
     fields = unpack_native(args)
-    if fields.keys() - schema["properties"].keys() or not Draft202012Validator(schema).is_valid(fields):
+    # The compatibility envelope is for model calls only. The panel sends named
+    # fields through its own UI path and never needs a packed panel credential.
+    if fields.get("origin", "agent") != "agent" or fields.get("run_token") or fields.get("all_history"):
+        raise ValueError("Panel credentials are unavailable in native Arguments")
+    return validate_named(fields, schema)
+
+
+def validate_named(fields, schema):
+    """Apply the same input contract after the host unwraps a lazy call."""
+    from jsonschema import Draft202012Validator
+    if (not isinstance(fields, dict) or fields.keys() - schema["properties"].keys()
+            or not Draft202012Validator(schema).is_valid(fields)):
         raise ValueError("Invalid Monitor fields")
     return fields
 
@@ -130,6 +155,9 @@ def normalize(params):
         name = params["name"]
     for field in ("arguments", "_meta"):
         raw = params.get(field)
+        if field == "arguments" and field in params and raw is None and name in MODEL_TOOLS:
+            diagnostic("stdio", name, field, raw, "refused")
+            return field
         if raw is None or isinstance(raw, dict):
             continue
         try:

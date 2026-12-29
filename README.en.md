@@ -30,6 +30,14 @@ During a task, the panel reads local state about every 0.8 seconds. When idle, i
 
 ---
 
+## v2.8.15 (unreleased)
+
+Submit and continue load at startup. The other 14 tools load on demand. If a tool is missing, check the list under **More → Tool loading and recovery**.
+
+Chat cards, the sidebar and the task picker share a page of 50 tasks. Running tasks appear first, ordered by the start of their latest round. Continuing a session adds a round and keeps the task count unchanged. Expand the current page to browse the cards or locate the selected task to return to its page. When the list changes on a later page, you can keep reading or show the latest order. All history shows 15 tasks per page. Search results have their own count.
+
+Open a long request in one click. Collapse it to return to the preview. Each DSH round shows the silent or normal receipt policy recorded for that dispatch, if available. Silent receipts apply to ordinary successes. Questions and failures still surface.
+
 ## v2.8.14
 
 For [#124](https://github.com/Lyl101010/antigravity-codex-monitor/issues/124), stopping a DSH dispatch now covers the subagents it started, even after the parent turn ends. If the panel says “Stop unconfirmed”, check the original DSH host before allowing another writer to take over.
@@ -121,7 +129,8 @@ Switching to DeepSeek Harness shifts the panel into its signature blue palette w
 
 - **Parallel Dispatches & Isolated Git Worktrees**<br>
   - **Worktree** remains the default after installing or upgrading. A new worktree carries over uncommitted changes, deletions, new files and initialized submodules in the selected scope. Repositories without a first commit require Git 2.42 or later.
-  - **In-place** writes directly in your project. Sharing across chats requires both chats to save In-place or inherit the saved global In-place default. A one-off choice applies only to that task. Monitor warns you about active writers and lets the tasks run in parallel. You can resume a finished in-place writer in its original directory while other sessions are still working. Assign separate files to each task. Check the active writers and physical paths in workspace details. Monitor does not merge concurrent changes to one file.
+  - **In-place** writes directly in your project. To write to the same original Git checkout across chats, both chats must save In-place or inherit the saved global In-place default. A one-off choice applies only to that task. Monitor warns you about active writers and lets the tasks run in parallel. You can resume a finished in-place writer in its original directory while other sessions are still working. Assign separate files to each task. Check the active writers and physical paths in workspace details. Monitor does not merge concurrent changes to one file.
+  - With **In-place** or **Worktree**, Codex and DSH can read and write concurrently within or across chats, including in plain folders. Keep reviews in `read-only` mode and check the actual path. To review a running task's worktree, specify its path. Files may change during the review.
   - **Auto** writes in place when idle and uses a separate worktree when busy. Both executors can override the chat setting for a new write. Switching a fixed worktree choice to in-place requires confirmation. During an in-place write, new worktrees start from committed files. Wait if you need local edits.
   - When you permanently delete the last linked conversation, Monitor tries to remove the extra worktree created for a parallel dispatch. It keeps fixed worktrees, those still used by tasks or schedules, and those with edits, new files (including Git-ignored files) or local commits.
   - Before cleanup, Monitor checks Codex threads (including archived threads) and native DSH sessions in the current profiles, including sessions started outside Monitor. It keeps the worktree if a session references it or a subdirectory, if the history cannot be verified, or if the check times out or detects a change.
@@ -171,7 +180,7 @@ trigger: always_on
 Handle routine tasks directly. Only delegate through Monitor when I explicitly name Codex or DSH.
 ```
 
-Before resuming Codex, exit any other CLI holding the session, even one waiting at a prompt. Recent rollout activity triggers an advisory warning. Monitor cannot lock external Codex processes. DSH retains its host busy check. Both use Monitor session and workspace leases.
+Before resuming Codex, exit any other CLI holding the session, even one waiting at a prompt. Recent rollout activity triggers an advisory warning. Monitor cannot lock external Codex processes. DSH retains its host busy check. Monitor allows only one active dispatch per native session and protects source directories while copying worktree snapshots.
 
 **Past sessions** default to **Move to the selected workspace** when DSH Desktop is connected and supports migration. Sessions already there refresh their instructions without rewriting logs. Select **Review changes** to check sessions. Expand a working folder to see the session ID. Uncheck any sessions to skip them. Choose **Leave unchanged** to apply settings only to new tasks or **Update shared instructions only** to change instructions without moving sessions.
 
@@ -337,13 +346,33 @@ The dialog shows the Monitor and terminal versions separately. If an older Deskt
 
 ## Advanced Configuration & Troubleshooting
 
-### MCP parameter errors
+### Missing Monitor tools or parameter errors
 
-Starting with v2.8.13, installation registers the 16 model-visible tools up front by default and preserves explicit `eager` settings. Reload Monitor after upgrading. Prefer native tools. The legacy `call_mcp_tool` wrapper requires an object for `Arguments`, including `{}` for empty input.
+In v2.8.15, Monitor preloads `open_codex_monitor` and `continue_monitor_dispatch`. The remaining 14 tools load on demand. The 31 panel actions stay private to the panel. Upgrading a stock all-preloaded v2.8.13 or v2.8.14 configuration converts it once. To retain that setup, add `--keep-tool-loading` to the install command. Mixed choices and explicit restrictions are preserved.
+
+Both tools now list optional enum values as strings in the host schema. Omit those fields to use their defaults. Even when the MCP page lists all 47 tools, the host can drop dispatch and continuation if the tool declarations exceed its budget.
+
+If a tool is missing or the host says it is not enabled, stop that action. In **More → Tool loading and recovery**, review the local list and copy the commands. You can also use the extracted v2.8.15 package directly when the panel is unavailable.
+
+```sh
+python install.py doctor --host
+python install.py tools --mode recommended
+python install.py tools --mode lazy
+python install.py tools --enable list_dsh_models
+python install.py tools --undo
+```
+
+Each `tools` command previews a separate option. Choose one and append `--apply` after checking its scope. `open` or `continue` preloads only that entry. Try `lazy` if both disappear. `--disable NAME` returns one tool to on-demand loading. These settings apply across chats. They never enable a disabled service or grant permissions. Wait for active work to finish, refresh Monitor manually or reload the plugin, then run the check again. Undo preserves later edits. If rolling back, undo the loading change first to restore the earlier flags.
+
+`doctor` reads local settings. Optional `--host` checks a single matching Desktop instance. Add `--workspace "/absolute/project/path"` for project skills. Look for the exact tool in `dropped`. A negative shared balance alone may reflect other tools. If the host cannot be verified, check the active registration, disabled tools and current tool lists. If all-on-demand still exceeds the budget, reduce other customizations you control. Loading changes never resend requests.
+
+If the suggestion is `check_cache_and_reload`, the host actually preloaded every tool. Check write access to the tool cache and reload manually. If the cache cannot be written, the host may preload everything even in lazy mode.
+
+Use the current native entry when available. For tools listed as lazy, pass an object to `call_mcp_tool`, for example `{"ServerName":"antigravity-codex-monitor_monitor","ToolName":"list_dsh_models","Arguments":{}}`. Use the actual server name. Parse saved JSON first.
 
 For a saved JSON payload, use the same native tool. For example, native `get_dispatch_status` accepts `{"dispatch_id":"review-1"}`, `{"Arguments":{"dispatch_id":"review-1"}}` or `{"Arguments":"{\"dispatch_id\":\"review-1\"}"}`. Put all fields inside `Arguments` when using it. Monitor decodes and validates the fields in that call, retaining the tool's permissions and conversation checks. It no longer reads failed calls to prompt a model retry.
 
-Antigravity CLI 1.6.4 rejects strings in its built-in `call_mcp_tool` with `/Arguments: got string, want object` before the plugin hook runs. Use the native tool from the start for JSON text. If you previously opted out of eager loading for that tool, set its `eager` option to `true` and reload. Verify the original dispatch ID when delivery is uncertain.
+Antigravity CLI 1.6.4 may reject a string before the hook runs. Only a read-only lookup explicitly rejected before execution may be corrected once with the same fields as an object. For repeated failures, preview preloading that one tool and check the budget. For writes, timeouts or uncertain delivery, check the original ID and receipt before doing anything else.
 
 When the server sees an encoding anomaly, it tries to append a record to `monitor-mcp-input.jsonl` in the existing `CODEX_HOME` directory, normally `~/.codex`. Records contain the time, processing stage, known tool name, field, input type and outcome. Chat IDs, prompts and argument values are omitted. Logging to the file stops at 256 KiB. If the host rejects a call before delivery, include the host version, time and error message in your report.
 

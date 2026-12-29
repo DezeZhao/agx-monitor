@@ -310,7 +310,8 @@ def claim(db, owner, row, artifacts):
         if len(rows) + len(stopped) > 1:
             batch = hashlib.sha256(json.dumps([owner, [r[0] for r in rows+stopped]]).encode()).hexdigest()
             entries = [dict(event_id=eid, dispatch_id=did, attempt_id=attempt, status=status,
-                            receipt=followup_hook.receipt_filename(did), requested_abort=ix>=len(rows))
+                            receipt=followup_hook.batch_receipt_filename(artifacts, did, status, attempt),
+                            requested_abort=ix>=len(rows))
                        for ix,(eid,did,attempt,status,_) in enumerate(rows+stopped)]
             counts = {s: sum(r['status'] == s for r in entries) for s in sorted(followup_hook.TERMINAL)}
             index = filename(batch)

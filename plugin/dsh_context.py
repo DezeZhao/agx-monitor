@@ -380,6 +380,7 @@ def merge(group, sid, traces):
             turn["can_continue"] = False
         turn.pop("compact_action", None)
         turn["dsh_external_running"] = True
+        turn["dsh_external_started_ms"] = events[-1].get("time")
         token = _schedule_token(snapshot, row["conversation"], sid, group[-1][0])
         if token:
             turn["dsh_schedule_token"] = token

@@ -12,6 +12,7 @@ import updates
 import cli_updates
 import dispatch_workspace
 import dispatch_log
+import history_page
 import dsh_control
 import workspace_names
 import legacy_dispatch
@@ -1259,6 +1260,10 @@ def build_state(limit=25, include_session_id="", include_dispatch_id="", *, conv
 
 
 def session_detail(sid, did, executor, conversation="", *, max_bytes=MAX_PAYLOAD_BYTES):
+    return _fit_state(_session_snapshot(sid, did, executor, conversation), max_bytes, sid, did)
+
+
+def _session_snapshot(sid, did, executor, conversation=""):
     """Hydrate one known row. Do not rebuild either the deck or search results."""
     if not routing.is_identity(sid) or executor not in ("codex", "dsh"):
         raise ValueError("Missing focused session")
@@ -1272,7 +1277,7 @@ def session_detail(sid, did, executor, conversation="", *, max_bytes=MAX_PAYLOAD
         by_id = {d["dispatch_id"]: d for d in recent}
         # Retain the launcher token on active turns, but prefer the native binding.
         for item in _launcher_snapshot(DISPATCH_LOG, _dispatch_log_stat()):
-            if item.get("session_id") == sid or item.get("dispatch_id") in by_id:
+            if item.get("session_id") == sid or item.get("dispatch_id") in by_id or item.get("dispatch_id") == sid:
                 entry = dict(item)
                 native = by_id.get(item.get("dispatch_id"))
                 if native:
@@ -1282,16 +1287,48 @@ def session_detail(sid, did, executor, conversation="", *, max_bytes=MAX_PAYLOAD
         threads, _ = _collect_exec_threads(0, {sid}, scan_sessions=False, owned=owned_rollouts(recent))
     # A limit of zero asks merge_sessions to read only explicit identifiers and
     # siblings on that native session. Preserve the conversation filter on scoped reads.
-    state = _build_state(1, sid, did, conversation, "", selection=(threads, {did or sid}, launches, 0), detail=True)
+    requested = {did or sid}
+    if executor == "codex":
+        requested.update(d["dispatch_id"] for d in launches if d.get("dispatch_id") and d.get("session_id") == sid)
+    state = _build_state(1, sid, did, conversation, "", selection=(threads, requested, launches, 0), detail=True)
     state["sessions"] = [s for s in state["sessions"] if s["session_id"] == sid
                          and (s.get("executor") or "codex") == executor
                          and (not did or did in s.get("dispatch_ids", []))]
     state["pending_questions"] = []
     state.update(detail_only=True, changed=True)
-    return _fit_state(state, max_bytes, sid, did)
+    return state
 
 
-def _build_state(limit, include_session_id, include_dispatch_id, conversation, query, selection=None, preview_history=False, detail=False):
+def text_snapshot(sid, did, conversation):
+    # A DSH job owns its text directly. Native Codex text can differ from the
+    # dispatch preview, so match only the requested rollout and its launchers.
+    if did:
+        with routing.connection() as db:
+            if db:
+                version = db.execute("PRAGMA user_version").fetchone()[0]
+                native = "native_session_id" if version >= 9 else "NULL"
+                row = db.execute(f"""SELECT executor,conversation,prompt,trace,resume,{native}
+                    FROM jobs WHERE id=? AND started IS NOT NULL""", (did,)).fetchone()
+                if row and conversation and row[1] != conversation:
+                    raise ValueError("Wrong conversation")
+                if row and row[0] == "dsh":
+                    trace = json.loads(row[3])
+                    if (routing.continuation_session("dsh", trace, row[5], row[4]) or did) != sid:
+                        raise ValueError("Wrong session")
+                    return {"sessions": [dict(session_id=sid, turns=[dict(turn_id=did, dispatch_id=did,
+                        prompt=row[2], final_message=trace.get("final_message", ""))])]}
+    return _session_snapshot(sid, did, "codex", conversation)
+
+
+def page_stamp(files, changes=None):
+    return history_page.source_stamp(files, routing.session_routes.title_stamp(), changes)
+
+
+def task_page(**options):
+    return history_page.read(_build_state, _session_snapshot, **options)
+
+
+def _build_state(limit, include_session_id, include_dispatch_id, conversation, query, selection=None, preview_history=False, detail=False, catalog=False):
     if not detail:
         routing.reap_interrupted(conversation)
         recover_launchers()
@@ -1299,7 +1336,7 @@ def _build_state(limit, include_session_id, include_dispatch_id, conversation, q
     dispatch_stat = _dispatch_log_stat()
     dispatches = list(selection[2]) if selection is not None else load_dispatches()
     # The launcher JSON is a rolling buffer. Keep the durable native ID for older jobs.
-    job_limit = -1 if query else max(limit, 1)
+    job_limit = -1 if query or catalog else max(limit, 1)
     recent = [] if selection is not None else routing.native_launches(conversation, "", job_limit)
     if include_dispatch_id and selection is None:
         recent += routing.native_launches(conversation, include_dispatch_id, 1)
@@ -1320,7 +1357,7 @@ def _build_state(limit, include_session_id, include_dispatch_id, conversation, q
                 entry["native_turn_id"] = record["native_turn_id"]
     target_sids = dispatch_session_ids(dispatches, include_session_id, include_dispatch_id)
     legacy = legacy_dispatch.conversation_launches(conversation) if conversation else None
-    if conversation and not detail:
+    if conversation and not detail and (selection is None or not catalog):
         with routing.connection() as db:
             own_ids = {row[0] for row in db.execute("SELECT id FROM jobs WHERE conversation=?", (conversation,))} if db else set()
         own_ids.update(item.dispatch for item in legacy)
@@ -1353,7 +1390,7 @@ def _build_state(limit, include_session_id, include_dispatch_id, conversation, q
         for th in rollout_threads:
             if th.get("source") == "vscode":
                 desktop_sessions.add(th["session_id"])
-            if query:
+            if query or catalog:
                 turns = parse_rollout(th["rollout_path"], summary_only=True)
             elif preview_history and include_session_id and not include_dispatch_id and th["session_id"] != include_session_id:
                 turns = parse_rollout(th["rollout_path"], preview=True)
@@ -1565,7 +1602,8 @@ def _build_state(limit, include_session_id, include_dispatch_id, conversation, q
         legacy_dispatch.attach(sessions, legacy)
     requested = ([*selection[1], include_dispatch_id] if selection is not None else (include_session_id, include_dispatch_id))
     routing.merge_sessions(sessions, 0 if selection is not None else job_limit, requested, repo_identity, fmt_ts,
-                           conversation, summary_only=bool(query), resolve_continuations=not query,
+                           conversation, summary_only=bool(query) or catalog, resolve_continuations=not query and not catalog,
+                           catalog=catalog, search=bool(query),
                            preview_focus=include_session_id if preview_history and not include_dispatch_id and not query else "")
     # Native terminal events and durable job results take precedence over launcher exits.
     for session, turn, ended_at in completed_launchers:
@@ -1578,6 +1616,8 @@ def _build_state(limit, include_session_id, include_dispatch_id, conversation, q
             session["status"] = "completed"
     if not conversation:
         legacy_dispatch.attach(sessions)
+    if catalog or detail:
+        sessions = history_page.native_rows(sessions, fmt_ts)
     old_running = {r.get("dispatch_id") for r in dispatches if r.get("status") == "running"
                    and not r.get("from_job") and not r.get("run_token")}
     if old_running:
@@ -1665,16 +1705,20 @@ def _build_state(limit, include_session_id, include_dispatch_id, conversation, q
             fields = [s.get(k) for k in ("session_id", "project", "display_title", "cwd", "model")]
             fields.extend(t.get(k) for t in s["turns"] for k in ("prompt", "final_message", "dispatch_id", "model", "launch_codex_model"))
             return any(query in str(v).casefold() for v in fields if v)
-        sessions = [s for s in sessions if matches(s)]
-    sessions.sort(key=lambda s: (s.get("status") == "running", int(s.get("updated_ms") or 0)), reverse=True)
-    visible = sessions[:limit]
-    for session in sessions[limit:]:
+        if catalog:
+            for s in sessions:
+                s["_match"] = matches(s)
+        else:
+            sessions = [s for s in sessions if matches(s)]
+    sessions.sort(key=history_page.order)
+    visible = sessions if catalog or detail else sessions[:limit]
+    for session in (() if catalog or detail else sessions[limit:]):
         if ((include_session_id and session["session_id"] == include_session_id) or
                 (include_dispatch_id and (session["session_id"] == include_dispatch_id or
                                           include_dispatch_id in session["dispatch_ids"]))):
             visible.append(session)
 
-    if query and visible:
+    if query and visible and not catalog:
         # Only hydrate command output and diffs for the hits that will be shown.
         sids = {s["session_id"] for s in visible}
         dids = {did for s in visible for did in s["dispatch_ids"]}
@@ -1685,7 +1729,7 @@ def _build_state(limit, include_session_id, include_dispatch_id, conversation, q
                                selection=(hits, dids, relevant, latest_omitted_ms), preview_history=preview_history)
         return hydrated
     quota = None if detail else latest_codex_quota()
-    workspace_names.apply_titles(visible, sync=not detail and os.environ.get("ANTIGRAVITY_MONITOR_VERIFY_READ_ONLY") != "1")
+    workspace_names.apply_titles(visible, sync=not catalog and not detail and os.environ.get("ANTIGRAVITY_MONITOR_VERIFY_READ_ONLY") != "1")
     return {
         "history_version": 3,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -1769,6 +1813,10 @@ def _related_revisions(db, conversation=""):
         return []
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     versions = []
+    if "monitor_receipt_policy" in tables:
+        scope = " WHERE j.conversation=?" if conversation else ""
+        versions.append([tuple(r) for r in db.execute("SELECT p.dispatch,p.policy FROM monitor_receipt_policy p "
+            "JOIN jobs j ON j.id=p.dispatch" + scope + " ORDER BY p.dispatch", (conversation,) if conversation else ())])
     if "event_archives" in tables:
         scope = " WHERE a.owner=?" if conversation else ""
         fields, joins = ["a.id", "a.batch", "a.quiet", "a.last_attempt", "a.attempts"], []
@@ -1829,7 +1877,7 @@ def conversation_fingerprint(conversation, session_id="", dispatch_id=""):
         related = _related_revisions(db, conversation)
         compact = "json_extract(context_action,'$.state')" if version >= 16 else "NULL"
         rows = db.execute(f"""SELECT id,executor,status,updated,attempt_id,cancel_requested,interaction_revision,
-            native_rollout_path,coalesce(native_session_id,json_extract(trace,'$.session_id'),resume),native_turn_id,
+            native_rollout_path,coalesce(native_session_id,json_extract(trace,'$.session_id'),resume),native_turn_id,started,
             {routing.followup_mode_column(db)},{compact} FROM jobs WHERE conversation=? ORDER BY id""", (conversation,)).fetchall() if db else []
     ids = {r[0] for r in rows} | {item.dispatch for item in legacy}
     sessions = {r[8] for r in rows if r[1] == "codex" and r[8]} | {item.session for item in legacy}
@@ -2205,7 +2253,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return
             elif url.path == "/api/text":
                 try:
-                    data = turn_text_page(build_state(1, sid, did, conversation=scope), sid, get("turn_id"), did, get("field"),
+                    data = turn_text_page((text_snapshot(sid, did, scope) if get("field") in ("prompt", "final_message") else
+                                           build_state(1, sid, did, conversation=scope)), sid, get("turn_id"), did, get("field"),
                                           get("revision"), int(get("start")), MAX_PAYLOAD_BYTES)
                 except ValueError:
                     self.send_error(400)
@@ -2224,25 +2273,31 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 preview = get("preview") == "1"
                 limit = min(200, max(1, int(get("limit")))) if re.fullmatch(r"\d{1,3}", get("limit")) else 25
                 page = int(get("page")) if re.fullmatch(r"\d{1,6}", get("page")) else None
+                if selected and not routing.is_identity(selected):
+                    self.send_error(400)
+                    return
+                deck_page = int(get("deck_page")) if re.fullmatch(r"\d{1,6}", get("deck_page")) else 0
+                revision = get("list_revision")[:32]
+                files = conversation_fingerprint(scope, sid, did) if scope else compute_fingerprint(sid, did)
+                changes = {}
+                stamp = page_stamp(files, changes)
                 fp = hashlib.sha256(json.dumps([language, query, sid, did, selected, preview, limit, page, scope,
-                    routing.session_routes.title_stamp(), compute_fingerprint(sid, did)]).encode()).hexdigest()
+                    deck_page, revision, get("focus_executor"), get("focus_owner"), get("anchor"), stamp]).encode()).hexdigest()
                 if fp == get("last_fingerprint"):
                     data = {"language": language, "changed": False, "fingerprint": fp, "server_time_ms": routing.now_ms()}
                 else:
-                    count = limit if page is None else (page + 1) * limit + 1
-                    data = build_state(count, sid, did, conversation=scope, query=query, preview_history=preview)
                     if page is not None:
-                        page_history(data, page, limit, sid, did)
-                    if selected is None:
-                        initial = build_state(25) if query.strip() else data
-                        selected = next((row["conversation_id"] for row in initial["sessions"] if row.get("conversation_id")), "")
-                    if selected:
-                        try:
-                            routing.identity(selected)
-                        except ValueError:
-                            self.send_error(400)
-                            return
-                        if not scope or query or page:
+                        data = task_page(stamp=stamp, changes=changes, conversation=scope, deck=selected, query=query, page=page,
+                                         limit=limit, sid=sid, did=did, deck_page=deck_page, list_revision=revision,
+                                         focus_executor=get("focus_executor"), focus_owner=get("focus_owner"),
+                                         anchor=get("anchor")[:512])
+                        selected = data["deck_conversation"]
+                    else:
+                        data = build_state(limit, sid, did, conversation=scope, query=query, preview_history=preview)
+                        if selected is None:
+                            initial = build_state(25) if query.strip() else data
+                            selected = next((r["conversation_id"] for r in initial["sessions"] if r.get("conversation_id")), "")
+                        if selected and (not scope or query):
                             add_conversation_tasks(data, selected, limit, sid, did, preview_history=preview)
                     data.update(language=language, changed=True, fingerprint=fp, history_query=query, conversation_id=selected)
                     data["chat_tokens"] = routing.session_routes.web_chats(data)

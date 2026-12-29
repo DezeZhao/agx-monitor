@@ -149,6 +149,7 @@ def installed_version(root):
 
 _RUNTIME_2813 = ["dispatch_notices.py", "terminal_events.py", "scripts/dsh-dispatch.mjs", "mcp_input.py"]
 _RUNTIME_2814 = ["scripts/dsh-schedule-control.mjs", "scripts/dsh-stop.mjs"]
+_RUNTIME_2815 = ["tool_loading.py", "tool_diagnostics.py", "history_page.py"]
 RUNTIME_FILES = """
 _yaml/__init__.py _yaml/composer.py _yaml/error.py _yaml/events.py _yaml/nodes.py _yaml/parser.py
 _yaml/reader.py _yaml/resolver.py _yaml/scanner.py _yaml/tokens.py cli_updates.py codex_app_server.py
@@ -166,7 +167,7 @@ scripts/monitor-view/bridge.mjs scripts/monitor-view/client.js scripts/monitor-v
 scripts/monitor-view/remote.mjs scripts/monitor-view/sync.mjs scripts/run-codex.ps1 scripts/run-codex.sh
 scripts/supervise_codex.py server.py session_export.py sidecars/followup/sidecar.json state_payload.py
 ui/app.html updates.py windows_job.py workspace_names.py
-""".split() + _RUNTIME_2813 + _RUNTIME_2814
+""".split() + _RUNTIME_2813 + _RUNTIME_2814 + _RUNTIME_2815
 
 
 def missing_runtime(root):
@@ -178,6 +179,8 @@ def missing_runtime(root):
     # A loaded candidate can observe a complete older runtime after rollback.
     version = installed_version(root)
     for rel in RUNTIME_FILES:
+        if version_number(version) < (2, 8, 15) and rel in _RUNTIME_2815:
+            continue
         if version in ("2.8.12", "2.8.13") and rel in _RUNTIME_2814:
             continue
         if version == "2.8.12" and rel in _RUNTIME_2813:
@@ -506,6 +509,7 @@ class MonitorUpdates:
             except OSError:
                 pass
         if (poll and installed and not recovery and now - self._polled_at < 3 and self._runtime is not None
+                and "tool_loading" in self._runtime
                 and self._runtime["installed_version"] == installed):
             return self._runtime
         build = runtime_build(self.root) if installed else ""
@@ -518,6 +522,13 @@ class MonitorUpdates:
         changed = bool(error or installed != self.loaded_version or build != self.loaded_build)
         result = dict(installed_version=installed, loaded_version=self.loaded_version,
                       installed_build=build, loaded_build=self.loaded_build, reload_required=changed)
+        if poll and not error and version_number(installed) >= (2, 8, 15) and not (__package__ or "").endswith("_monitor_boot"):
+            # The embedded panel and the independent dashboard share this local heartbeat.
+            if __package__:
+                from .tool_loading import local_status
+            else:
+                from tool_loading import local_status
+            result["tool_loading"] = local_status(self.root)
         if error:
             result["runtime_error"] = error
             if affected:

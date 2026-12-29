@@ -30,6 +30,8 @@ CURRENT_FILES = (WATCH_FILES - RETIRED) | SESSION_FILES | {
 
 
 def runtime(version):
+    if version >= (2, 8, 15):
+        return runtime((2, 8, 14)) | {"plugin/tool_loading.py", "plugin/tool_diagnostics.py", "plugin/history_page.py"}
     if version >= (2, 8, 14):
         return runtime((2, 8, 13)) | {'plugin/scripts/dsh-stop.mjs','plugin/scripts/dsh-schedule-control.mjs'}
     if version >= (2, 8, 13):

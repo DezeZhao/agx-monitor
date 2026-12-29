@@ -12,6 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "plugin"))
 import dispatch_workspace as workspace
 import dispatch_worker
 import routing
+# The Windows MCP SDK evaluates Popen[bytes] at import time. Load it before
+# the worker fixture replaces subprocess.Popen with a launch function.
+import server
 
 
 class DefaultsAndInPlaceTests(unittest.TestCase):
@@ -172,7 +175,6 @@ class DefaultsAndInPlaceTests(unittest.TestCase):
         self.assertEqual(self.plan("wait").directory, checkout)
 
     def test_panel_policy_is_independent_of_executor_and_respects_custom_files(self):
-        import server
         plugin = self.root / 'installed'
         (plugin / 'rules').mkdir(parents=True)
         (plugin / 'rules/AGENTS.md').write_text('default')
@@ -242,7 +244,6 @@ class DefaultsAndInPlaceTests(unittest.TestCase):
         self.assertEqual(self.spawn.call_args.kwargs["env"][routing.TRANSPORT_ENV], "app-server")
 
     def test_auto_read_is_opt_in_per_app_server_launch(self):
-        import server
         def enabled():
             return routing.context_state("chat")["global_defaults"]["codex_auto_read"]
 

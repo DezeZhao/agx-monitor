@@ -54,9 +54,11 @@ def bind(event, server_name='antigravity-codex-monitor_monitor'):
     allow = {"decision": "allow"}
     call = event.get("toolCall") or {}
     name = str(call.get("name", ""))
-    args = call.get("args") or {}
+    args = call.get("args", {})
     wrapped = name == "call_mcp_tool"
     if wrapped:
+        if not isinstance(args, dict):
+            return allow  # Cannot establish which service the host is calling.
         tool = args.get("ToolName")
         operation = str(tool).strip('"')
         ours = (args.get("ServerName") in (server_name, json.dumps(server_name))
@@ -68,6 +70,10 @@ def bind(event, server_name='antigravity-codex-monitor_monitor'):
                 operation = name[len(prefix):]
                 break
         ours = operation in MODEL_TOOLS
+        if not isinstance(args, dict):
+            if ours:
+                return {"decision": "deny", "reason": "Tool arguments must be an object."}
+            return allow
         # Antigravity supplies display metadata outside the MCP input.
         if isinstance(args.get("toolSummary"), str):
             args = {k: v for k, v in args.items() if k != "toolSummary"}
@@ -89,8 +95,11 @@ def bind(event, server_name='antigravity-codex-monitor_monitor'):
     if packed:
         raw = args.get("Arguments", {})
         try:
+            if wrapped and ("Arguments" not in args or args.keys() - {"ServerName", "ToolName", "Arguments", "toolSummary"}
+                            or not isinstance(args.get("toolSummary", ""), str)):
+                raise ValueError("Unexpected outer fields")
             fields = decode_object(raw) if wrapped else unpack_native(args)
-            if "Arguments" in fields:
+            if fields.keys() & {"Arguments", "ServerName", "ToolName", "toolSummary"}:
                 raise ValueError("Unexpected nested wrapper")
         except (ValueError, RecursionError):
             diagnostic("hook", operation, "Arguments", raw, "refused")
@@ -99,6 +108,10 @@ def bind(event, server_name='antigravity-codex-monitor_monitor'):
             diagnostic("hook", operation, "Arguments", raw, "decoded")
     else:
         fields = args
+
+    if (fields.get("origin", "agent") != "agent" or fields.get("run_token")
+            or fields.get("all_history") or "proof" in fields):
+        return {"decision": "deny", "reason": "Monitor panel and host credentials are reserved."}
 
     # Every input form uses the same identity, proof and delegation checks.
     scoped = dict(fields)

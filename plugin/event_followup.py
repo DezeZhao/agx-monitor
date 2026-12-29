@@ -411,7 +411,14 @@ def stage(db, conversation, artifacts, *, terminals_only=False, only=None):
                         AND q.state='open' LIMIT 1""",(dispatch,conversation)).fetchone())
         if actionable and changed:
             event_id = terminal_events.identity(conversation, dispatch, token)
-            filename = followup_hook.receipt_filename(dispatch)
+            if goal and status in followup_hook.TERMINAL:
+                stage_goal(db, receipt, event_id)
+            followup_hook.save_receipt(artifacts, dispatch, receipt, db=db)
+            filename = (
+                followup_hook.receipt_filename(dispatch)
+                if (questions or stop_warning)
+                else followup_hook.notice_receipt_filename(artifacts, dispatch, receipt)
+            )
             # Only fixed text and validated identifiers reach the host command wrapper.
             prompt = (f"Monitor event {event_id}. Dispatch {dispatch} is {status}. "
                       f"Read {filename} in this conversation's artifacts. "
@@ -439,9 +446,6 @@ def stage(db, conversation, artifacts, *, terminals_only=False, only=None):
                 db.execute("""INSERT OR IGNORE INTO event_outbox(id,dispatch,prompt) SELECT ?,?,?
                               WHERE NOT EXISTS (SELECT 1 FROM event_confirmations WHERE id=?)""",
                            (event_id, dispatch, prompt, event_id))
-            if goal and status in followup_hook.TERMINAL:
-                stage_goal(db, receipt, event_id)
-            followup_hook.save_receipt(artifacts, dispatch, receipt, db=db)
             followup_hook.register_directory(db, conversation, artifacts)
             if not questions and not stop_warning:
                 terminal_events.add(db, event_id, receipt, quiet)

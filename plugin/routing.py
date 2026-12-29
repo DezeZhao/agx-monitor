@@ -513,6 +513,58 @@ def recover_legacy_leases(db, job_id):
             WHERE status='running' AND id!=? AND {field}!='' AND executor IS NOT NULL""", (now_ms(), job_id))
 
 
+def _snapshot_barriers(db, job, plan, leases, *, reclaimed, original, access):
+    """Protect accepted snapshots independently of the directory sharing policy."""
+    import dispatch_workspace as workspace
+    conflicts, waits = [], []
+    path = plan.resource_path
+    for row in leases:
+        if reclaimed:
+            if (plan.target and not plan.committed_only and row["access_mode"] != "shared"
+                    and workspace.paths_overlap(plan.repo, row["path"])):
+                # A recovered or older writer must already be waiting for this exact attempt.
+                waiting = db.execute("SELECT json_extract(trace,'$.workspace_plan.wait_for') FROM jobs WHERE id=?",
+                                     (row["dispatch_id"],)).fetchone()
+                if not waiting or [job["id"], job["attempt_id"]] not in json.loads(waiting[0] or "[]"):
+                    conflicts.append(dict(row, reason="unverified_snapshot"))
+            continue
+        if (access == "shared" or not row["workspace_source"] or workspace.paths_overlap(path, row["path"])
+                or not workspace.paths_overlap(path, row["workspace_source"])):
+            continue
+        owner = db.execute("""SELECT r.attempt,r.ready,r.details FROM workspace_runs r JOIN jobs j
+            ON j.id=r.dispatch AND j.attempt_id IS r.attempt WHERE r.dispatch=? AND r.root=?""",
+            (row["dispatch_id"], row["path"])).fetchone()
+        # Once this attempt has finished preparing its checkout, its lease
+        # protects only the checkout. Other copies may still need the source.
+        if owner and owner["ready"]:
+            continue
+        details = json.loads(owner["details"]) if owner else {}
+        # A direct reader of an existing checkout never copies the source.
+        if row["access_mode"] == "shared" and details.get("snapshot") == "none":
+            continue
+        if row["conversation_id"] != job["conversation"] or not original:
+            conflicts.append(dict(row, reason="source_reserved"))
+        elif not owner:
+            conflicts.append(dict(row, reason="unverified_snapshot"))
+        elif not details.get("committed_only"):
+            waits.append([row["dispatch_id"], owner["attempt"]])
+    return conflicts, waits
+
+
+def _directory_lock_required(job, access, selected, row, other, *, reclaimed):
+    """Only Auto and unknown launchers need the ordinary directory lock."""
+    # A worker may start after a later, explicitly admitted peer. A change
+    # to the chat preference must not invalidate either reservation.
+    fixed = ("in-place", "worktree")
+    # Reads inherit the chat setting even after a one-off In-place write.
+    # Joining that writer must not require a write override on the review.
+    if other and (selected in fixed or (reclaimed or access == "shared") and other.get("selected") in fixed):
+        return False
+    modes = (access, row["access_mode"])
+    return "exclusive" in modes or ("in-place-write" in modes
+           and (job["executor"] != "codex" or row["executor"] != "codex"))
+
+
 def claim_job_resources(db, job, plan=None, *, handing_off="", parallel_write=False):
     """Called under the job ledger's BEGIN IMMEDIATE, before any workspace mutation."""
     import dispatch_workspace as workspace
@@ -577,19 +629,20 @@ def claim_job_resources(db, job, plan=None, *, handing_off="", parallel_write=Fa
     # choice at reservation time so a setting change cannot revoke a live lease.
     cross_chat = bool(original and explicit and policy == "in-place" and access == "exclusive"
                       and job.get("workspace_mode") == "in-place")
+    selected = job.get("workspace_mode")
     if reclaimed:
         frozen = db.execute("""SELECT details FROM workspace_runs WHERE dispatch=? AND attempt IS ?""",
                             (job["id"],job["attempt_id"])).fetchone()
-        cross_chat = bool(frozen and json.loads(frozen[0]).get("cross_chat_in_place"))
+        admitted = json.loads(frozen[0]) if frozen else {}
+        cross_chat = bool(admitted.get("cross_chat_in_place"))
+        selected = admitted.get("selected")
     if cross_chat:
         source_identity = workspace._identity(source)
         if not initial:
             workspace.check_plan(plan)
-    conflicts, shared, waits, related = [], [], [], []
+    conflicts, waits = _snapshot_barriers(db, job, plan, leases, reclaimed=reclaimed, original=original, access=access)
+    shared, related = [], []
     for row in leases:
-        modes = (access, row["access_mode"])
-        exclusive = "exclusive" in modes or ("in-place-write" in modes
-                    and (job["executor"] != "codex" or row["executor"] != "codex"))
         overlap = workspace.paths_overlap(path, row["path"])
         same_chat = row["conversation_id"] == job["conversation"]
         same_source = row["workspace_source"] and workspace.paths_overlap(source, row["workspace_source"])
@@ -608,41 +661,23 @@ def claim_job_resources(db, job, plan=None, *, handing_off="", parallel_write=Fa
         if (same_chat and same_source) or cross_peer:
             related.append(dict(dispatch_id=row["dispatch_id"], executor=row["executor"],
                                 conversation_id=row["conversation_id"],directory=other.get("directory",row["path"])))
-        if (reclaimed and plan.target and not plan.committed_only and row["access_mode"] != "shared"
-                and workspace.paths_overlap(plan.repo, row["path"])):
-            # Older launchers or recovered workers may not understand the snapshot barrier.
-            # Never introduce their live edits into a previously accepted local snapshot.
-            waiting = db.execute("SELECT json_extract(trace,'$.workspace_plan.wait_for') FROM jobs WHERE id=?",
-                                 (row["dispatch_id"],)).fetchone()
-            if not waiting or [job["id"], job["attempt_id"]] not in json.loads(waiting[0] or "[]"):
-                conflicts.append(dict(row, reason="unverified_snapshot"))
-                continue
-        if not exclusive:
+        if not overlap:
             continue
-        if overlap:
-            # A new explicit writer may join an existing writer. The earlier owner
-            # still has to pass its own startup check, even when it used Auto.
-            if cross_peer or (same_chat and original and access == row["access_mode"] == "exclusive"
-                    and row["workspace_checkout"] == row["workspace_source"] == str(path)
-                    and prior and (explicit or reclaimed and other.get("explicit_in_place"))):
-                shared.append(row["dispatch_id"])
-                continue
+        # Sharing an original Git checkout for two writers still requires
+        # consent. Readers never count as writers in receipts or warnings.
+        if (original and access == row["access_mode"] == "exclusive" and row["workspace_source"]
+                and row["workspace_checkout"] == row["workspace_source"]):
+            allowed = cross_peer or (same_chat and prior and row["workspace_source"] == str(path)
+                                     and (explicit or reclaimed and other.get("explicit_in_place")))
+        else:
+            allowed = not _directory_lock_required(job, access, selected, row, other, reclaimed=reclaimed)
+        if not allowed:
             conflicts.append(dict(row, reason="overlapping_directory"))
-        elif (not reclaimed and access == "exclusive" and row["workspace_source"]
-                and workspace.paths_overlap(path, row["workspace_source"])):
-            if not same_chat or not original:
-                conflicts.append(dict(row, reason="source_reserved"))
-                continue
-            owner = db.execute("""SELECT r.attempt,r.ready,r.details FROM workspace_runs r JOIN jobs j
-                ON j.id=r.dispatch AND j.attempt_id IS r.attempt WHERE r.dispatch=?""",
-                (row["dispatch_id"],)).fetchone()
-            if not owner:
-                conflicts.append(dict(row, reason="unverified_snapshot"))
-            elif not owner["ready"] and not json.loads(owner["details"]).get("committed_only"):
-                waits.append([row["dispatch_id"], owner["attempt"]])
+        elif access != "shared" and row["access_mode"] != "shared" and (same_chat or cross_peer):
+            shared.append(row["dispatch_id"])
     if conflicts:
         for blocker in conflicts:
-            blocker.update(requested=job.get("requested_workspace_mode"), selected=job.get("workspace_mode"),
+            blocker.update(requested=job.get("requested_workspace_mode"), selected=selected,
                            requested_directory=str(plan.directory))
         raise ResourceConflictError(conflicts)
     if plan.repo or plan.temp_root:
@@ -671,7 +706,7 @@ def claim_job_resources(db, job, plan=None, *, handing_off="", parallel_write=Fa
     details = dict(requested=request, policy=policy, cross_chat_in_place=cross_chat,
                    source_identity=plan.source_identity, conversation_id=job["conversation"],
                    decision=("resume" if job["resume"] else "retry" if not initial else "request" if request else "chat"),
-                   selected=job.get("workspace_mode"), directory=str(plan.directory), source=str(source),
+                   selected=selected, directory=str(plan.directory), source=str(source),
                    actual=("read-only" if job["mode"] == "read-only" else "worktree" if source != path else "in-place"),
                    committed_only=plan.committed_only, revision=plan.revision, explicit_in_place=explicit,
                    snapshot=("existing" if plan.target and plan.root_identity else "commit" if plan.committed_only
@@ -2737,7 +2772,8 @@ def native_launches(conversation, requested, limit, *, session_id=""):
             registered = "native_session_id=? OR " if version >= 9 else ""
             where += f" AND ({registered}json_extract(trace,'$.session_id')=? OR resume=?)"
             params.extend([session_id] * (3 if version >= 9 else 2))
-        rows = db.execute(f"""SELECT id,resume,prompt,cwd,started,updated,status,trace,{native_fields} FROM jobs WHERE {where}
+        rows = db.execute(f"""SELECT id,resume,substr(prompt,1,4000) AS prompt,cwd,started,updated,status,
+                              json_remove(trace,'$.events','$.files','$.pending_files','$.final_message') AS trace,{native_fields} FROM jobs WHERE {where}
                               ORDER BY (status='running') DESC,
                                        CASE WHEN status='running' THEN started ELSE updated END DESC, rowid DESC LIMIT ?""", (*params, limit))
         result = []
@@ -2822,7 +2858,7 @@ def _turn_workspace_kind(row, trace):
 
 
 def merge_sessions(sessions, limit, requested, repo_identity, format_time, conversation="", *, summary_only=False,
-                   resolve_continuations=True, preview_focus=""):
+                   resolve_continuations=True, preview_focus="", catalog=False, search=False):
     import dispatch_status
     import dsh_context
     with connection() as db:
@@ -2836,9 +2872,15 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
         version = db.execute("PRAGMA user_version").fetchone()[0]
         columns = "*"
         if summary_only or preview_focus:
-            columns = ("id,conversation,prompt,cwd,mode,effort,resume,executor,status,created,started,updated,"
-                       "json_remove(trace,'$.events','$.files','$.pending_files') AS trace")
-            version = db.execute("PRAGMA user_version").fetchone()[0]
+            prompt = "prompt"
+            trace = "trace"
+            if catalog and not search:
+                # Titles and activity need only short text. Search uses the original messages.
+                prompt = "substr(prompt,1,240) AS prompt"
+                trace = ("json_set(trace,'$.final_message',"
+                         "substr(coalesce(json_extract(trace,'$.final_message'),''),1,240))")
+            columns = (f"id,conversation,{prompt},cwd,mode,effort,resume,executor,status,created,started,updated,"
+                       f"json_remove({trace},'$.events','$.files','$.pending_files') AS trace")
             if version >= 1:
                 columns += ",codex_speed"
             if version >= 3:
@@ -2878,10 +2920,10 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
         dsh_match = "(native_session_id=? OR resume=? OR json_extract(trace,'$.session_id')=?)" if version >= 9 else "(resume=? OR json_extract(trace,'$.session_id')=?)"
         dsh_match_arg_count = 3 if version >= 9 else 2
         # Silent wakes can move a long-finished dispatch above the query limit.
-        if version >= 9 and limit and len(rows) >= limit:
+        if version >= 9 and limit > 0 and len(rows) >= limit:
             present = {r["native_session_id"] for r in rows.values() if r["executor"] == "dsh"}
             lookup.update(dsh_context.recent_sessions(conversation,limit) - present)
-        for did in lookup - rows.keys():
+        for did in (lookup - rows.keys() if limit >= 0 else ()):
             matches = db.execute(
                 f"SELECT {columns} FROM jobs WHERE {where} AND (id=? OR (executor='dsh' AND {dsh_match}))",
                 (*params, did, *((did,) * dsh_match_arg_count)),
@@ -2892,7 +2934,7 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
                   for did, row in rows.items()}
         dsh_sids = set()
         for did, row in rows.items():
-            if did in ids or row["executor"] != "dsh":
+            if limit < 0 or did in ids or row["executor"] != "dsh":
                 continue
             sid = continuation_session("dsh", traces[did], row["native_session_id"] if version >= 9 else None, row["resume"])
             if sid:
@@ -2916,7 +2958,7 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
                 if (row["conversation"], sid) in dsh_sids:
                     rows[sdid] = row
                     traces[sdid] = strace
-        previews = set()
+        previews = set(rows) if catalog else set()
         if preview_focus:
             # Preserve the full selected native session and any currently active
             # turns. Never construct a continuation revision from a preview.
@@ -2945,8 +2987,16 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
                     for did, r in rows.items()}
             recipients.update(session_routes.history_owners(db, keys - recipients.keys()))
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        policies = {}
+        if "monitor_receipt_policy" in tables:
+            dsh_ids = [did for did, row in rows.items() if row["executor"] == "dsh"]
+            for start in range(0, len(dsh_ids), 300):
+                batch = dsh_ids[start:start+300]
+                slots = ",".join("?" for _ in batch)
+                policies.update(db.execute(f"""SELECT dispatch,policy FROM monitor_receipt_policy
+                    WHERE dispatch IN ({slots}) AND policy IN ('normal','silent')""", batch))
         children, workspaces = {}, set()
-        dispatches = list(rows)
+        dispatches = [] if catalog else list(rows)
         for start in range(0, len(dispatches), 300):
             batch = dispatches[start:start+300]
             slots = ",".join("?" for _ in batch)
@@ -2962,6 +3012,8 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
             fields = dict(followup_mode=row["followup_mode"], parent_dispatch_id=row["parent_dispatch_id"] if "parent_dispatch_id" in row.keys() else None,
                           origin=row["origin"] if "origin" in row.keys() else "agent", can_continue=False,
                           native_session_id=sid)
+            if did in policies:
+                fields["receipt_policy"] = policies[did]
             if traces[did].get("initiated_by"):
                 fields["initiated_by"] = traces[did]["initiated_by"]
             if did in children:
@@ -3077,7 +3129,11 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
             codex_context.merge_snapshot(turn, trace)
         turn.update(turn_worker_fields(row, trace))
         turn.update(continuation[did])
-        turn.update(run_models.labels(row, trace))
+        if catalog and not search:
+            # Never scan every transcript for the dispatcher badge of an unopened turn.
+            turn.update({k: trace[k] for k in ("model", "model_display", "effort") if trace.get(k)})
+        else:
+            turn.update(run_models.labels(row, trace))
         dsh_sid = continuation[did]["native_session_id"] if row["executor"] == "dsh" else ""
         if dsh_sid:
             dsh_groups.setdefault((row["conversation"], dsh_sid), []).append((did, row, turn))

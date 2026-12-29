@@ -90,13 +90,18 @@ def scenario(ready, queues, requests, cwd):
                 req = prepare('native '+tag)
                 replies.append(call(tool,dict(command=cmd,description='fixture '+tag),'standard'))
                 future = pool.submit(list,stream(req))
+                pid_file = cwd/(tag+'.pid')
                 def started():
                     if future.done():
                         raise AssertionError([r.get('message') or str(r.get('result'))[:250]
                                               for r in future.result() if r['type'] in ('error','tool_result')])
-                    return (cwd/(tag+'.pid')).exists()
-                until('native tool start',started,15)
-                pid = int((cwd/(tag+'.pid')).read_text(encoding='utf-8-sig').strip())
+                    # Set-Content can expose an empty file before the PID line is complete.
+                    try:
+                        line = pid_file.read_text(encoding='utf-8-sig')
+                    except (FileNotFoundError, PermissionError):
+                        return None
+                    return int(line.strip()) if line.endswith('\n') else None
+                pid = until('native tool start',started,15)
                 assert routing.worker_alive(pid)
                 return req,future,pid
             a, left, pid = launch('cancel',10)

@@ -772,6 +772,7 @@ class MonitorTests(unittest.TestCase):
     def test_dispatch_receipt_after_panel_switch_and_replay(self):
         import dispatch_workspace
         server = self.load_server()
+        server.routing.save_workspace_mode('chat-a', 'auto')
         spec = dict(conversation_id='chat-a', prompt='Read the same file', cwd=str(self.path), mode='read-only')
         with patch.object(server.routing, 'executable', return_value='available'), \
              patch.object(dispatch_workspace, 'git_root', return_value=None), \
@@ -1093,8 +1094,17 @@ class MonitorTests(unittest.TestCase):
                               VALUES (?,?,?,?,'read-only','low','','codex','completed',?,?,?,?)""",
                            ("job-"+cid,cid,"task-"+cid,"/workspace/"+cid,ts,ts,ts,json.dumps({"session_id":"shared"})))
         scoped = server.open_codex_monitor(conversation_id="A").structuredContent
-        self.assertEqual([(s["session_id"], s["dispatch_ids"]) for s in scoped["sessions"]], [("shared", ["job-A"])])
-        self.assertEqual([t["final_message"] for t in scoped["sessions"][0]["turns"]], ["reply-A"])
+        # B now manages the native session. A keeps an audit row in history,
+        # without a second current-task card or access to B's reply.
+        self.assertEqual((scoped["deck_total"], scoped["history_total"], scoped["sessions"]), (0, 0, []))
+        audit = server.get_codex_state(conversation_id="A", all_history=True, history_page=0,
+                                      session_id="shared", dispatch_id="job-A").structuredContent
+        self.assertEqual({tuple(key) for key in audit["history_keys"]},
+                         {("codex","A","shared"),("codex","B","shared"),("codex","","independent")})
+        detail = self.dashboard.session_detail("shared","job-A","codex","A")
+        self.assertEqual([(s["session_id"], s["dispatch_ids"]) for s in detail["sessions"]], [("shared", ["job-A"])])
+        self.assertEqual([t["final_message"] for t in detail["sessions"][0]["turns"]], ["reply-A"])
+        self.assertNotIn("reply-B", json.dumps(detail))
         self.assertNotIn("reply-B", json.dumps(scoped))
         self.assertEqual(server.open_codex_monitor().structuredContent["sessions"], [])
         self.assertEqual(server.get_codex_state().structuredContent["sessions"], [])
@@ -1282,7 +1292,7 @@ if sys.argv[1] != 'child':
         unchanged = server.get_codex_state(updated.structured_content['fingerprint'])
         self.assertFalse(unchanged.structured_content['changed'])
         self.assertEqual(unchanged.content[0].text, 'unchanged')
-        with patch.object(self.dashboard, 'build_state', side_effect=OSError):
+        with patch.object(self.dashboard, '_build_state', side_effect=OSError):
             for result in (server.open_codex_monitor(conversation_id='A'), server.get_codex_state(all_history=True)):
                 self.assertTrue(result.is_error)
                 self.assertEqual(result.structured_content, {'error': result.content[0].text})
@@ -1431,7 +1441,7 @@ if sys.argv[1] != 'child':
             for result in (server.open_codex_monitor('a', 'b'), server.get_codex_state(), server.get_codex_state(old)):
                 self.assertTrue(result.isError)
                 self.assertIn('byte budget', result.structuredContent['error'])
-        with patch.object(self.dashboard, 'build_state', side_effect=OSError('read failed')):
+        with patch.object(self.dashboard, '_build_state', side_effect=OSError('read failed')):
             self.assertTrue(server.open_codex_monitor(conversation_id='A').isError)
             self.assertTrue(server.get_codex_state(all_history=True).isError)
         self.assertTrue(server.open_codex_monitor().structuredContent['changed'])
@@ -1479,7 +1489,7 @@ if sys.argv[1] != 'child':
             config = json.loads((target/'mcp_config.json').read_text(encoding='utf-8'))
             self.assertEqual(config['mcpServers'], {'monitor': {
                 'command':sys.executable, 'args':['${PLUGIN_ROOT}/server.py'],
-                'tools': {name: {'eager': True} for name in installer.DIRECT_TOOLS},
+                'tools': {name: {'eager': name in installer.tool_loading.CORE} for name in installer.MODEL_TOOLS},
             }})
             self.assertEqual((target/'LICENSE').read_bytes(), (ROOT/'LICENSE').read_bytes())
             config['mcpServers']['monitor'].update(env={'EXAMPLE_SETTING':'v'}, args=['${PLUGIN_ROOT}/server.py', '--enable-http'])
@@ -1494,7 +1504,10 @@ if sys.argv[1] != 'child':
                      "dismiss_monitor_upgrade", "confirm_monitor_dispatch", "continue_monitor_dispatch", "steer_monitor_dispatch",
                      "list_codex_sessions", "list_dsh_sessions", "read_dsh_session", "list_dsh_workspaces", "manage_dsh_workspace",
                      "reply_to_monitor_question", "set_monitor_executor", "set_codex_dispatch_speed", "list_dsh_models", "list_codex_models")]
-            tools.extend({"name": name, "_meta": {"ui": {"visibility": ["app"]}}} for name in panel_names)
+            panel_names.extend(t["name"] for t in tools if t["name"] not in installer.MODEL_TOOLS)
+            tools = [t for t in tools if t["name"] in installer.MODEL_TOOLS]
+            tools.extend({"name": name, "_meta": {"ui": {"visibility": ["app"]}}}
+                         for name in panel_names + ["set_monitor_language"])
             listing = fake.with_suffix(".json")
             listing.write_text(json.dumps(tools), encoding="utf-8")
             fake.write_text('''import json, sys
@@ -1634,7 +1647,7 @@ for line in sys.stdin:
             installer.install(args)
             probe.assert_called_once_with(previous)
             check_reader.assert_called_once_with(previous)
-        config['mcpServers']['monitor']['tools'] = {name: {'eager': True} for name in installer.DIRECT_TOOLS}
+        config['mcpServers']['monitor']['tools'] = {name: {'eager': name in installer.tool_loading.CORE} for name in installer.MODEL_TOOLS}
         self.assertEqual(json.loads((target/'mcp_config.json').read_bytes()), config)
         self.assertEqual((target/'workspace-names.json').read_bytes(), policy)
 
@@ -1666,7 +1679,7 @@ for line in sys.stdin:
 
     def test_static_and_shell_syntax(self):
         manifest = json.loads((ROOT/'plugin/plugin.json').read_text(encoding='utf-8'))
-        self.assertEqual(manifest['version'],'2.8.14')
+        self.assertEqual(manifest['version'],'2.8.15')
         ps = (ROOT/'plugin/scripts/run-codex.ps1').read_text(encoding='utf-8')
         sh = (ROOT/'plugin/scripts/run-codex.sh').read_bytes().decode('utf-8')
         self.assertNotIn('\r', sh)
@@ -2017,7 +2030,8 @@ assert.match(feed.innerHTML, /data-key="dispatch:job:cancel:token" open/);
 assert.match(feed.innerHTML, /data-key="dispatch:job:worktree" open/);
 assert.match(feed.innerHTML, /2 个文件/);
 assert.ok(feed.innerHTML.includes('<p>' + 'a'.repeat(419) + '…</p>'));
-assert.ok(feed.innerHTML.includes('<pre class="prompt-full">' + longPrompt + '</pre>'));
+assert.ok(!feed.innerHTML.includes('<pre class="prompt-full">'));
+assert.ok(feed.innerHTML.includes('class="more-prompt"'));
 context.app = null;
 context.document.querySelectorAll = () => [];
 assert.equal(context.formatRichText('hello\n- \nnext'), '<p>hello<br />-<br />next</p>');
