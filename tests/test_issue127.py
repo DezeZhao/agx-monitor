@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import runpy
+import secrets
 import sys
 import tempfile
 import unittest
@@ -181,9 +182,10 @@ class Preferences(unittest.TestCase):
         with patch.object(Path, "home", return_value=home), patch.object(diagnostics.http.client, "HTTPConnection") as conn:
             self.assertEqual(diagnostics.check_host(target, local)["status"], "host_unknown")
             self.assertEqual(diagnostics.check_host(target, local, home/"missing")["status"], "workspace_unknown")
-            for port in (3201, 3202):
+            tokens = {port: secrets.token_hex(16) for port in (3201, 3202)}
+            for port, token in tokens.items():
                 (folder/f"hub_{port}.json").write_text(json.dumps(dict(httpPort=port, pid=os.getpid(),
-                    csrfToken="sensitive", subclientType="hub")))
+                    csrfToken=token, subclientType="hub")))
             self.assertEqual(diagnostics.check_host(target, local)["status"], "host_unknown")
             conn.assert_not_called()
             (folder/"hub_3202.json").unlink()
@@ -192,9 +194,12 @@ class Preferences(unittest.TestCase):
             response.read.return_value = json.dumps({"states":[dict(spec=dict(serverName=SERVER, configPath="/other"))]}).encode()
             self.assertEqual(diagnostics.check_host(target, local), {"status": "registration_unknown"})
             self.assertEqual(conn.return_value.request.call_count, 1)
+            headers = conn.return_value.request.call_args.args[3]
+            self.assertEqual(headers["X-Antigravity-Csrf-Token"], tokens[3201])
+            self.assertEqual(headers["X-Codeium-Csrf-Token"], tokens[3201])
             response.status = 404
             self.assertEqual(diagnostics.check_host(target, local), {"status": "host_unknown"})
-            conn.side_effect = TimeoutError("sensitive")
+            conn.side_effect = TimeoutError(tokens[3201])
             self.assertEqual(diagnostics.check_host(target, local), {"status": "host_unknown"})
 
     def test_malformed_or_foreign_config_untouched(self):
