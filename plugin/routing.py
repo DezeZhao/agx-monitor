@@ -532,18 +532,21 @@ def _snapshot_barriers(db, job, plan, leases, *, reclaimed, original, access):
                 or not workspace.paths_overlap(path, row["workspace_source"])):
             continue
         owner = db.execute("""SELECT r.attempt,r.ready,r.details FROM workspace_runs r JOIN jobs j
-            ON j.id=r.dispatch AND j.attempt_id IS r.attempt WHERE r.dispatch=?""",
-            (row["dispatch_id"],)).fetchone()
+            ON j.id=r.dispatch AND j.attempt_id IS r.attempt WHERE r.dispatch=? AND r.root=?""",
+            (row["dispatch_id"], row["path"])).fetchone()
+        # Once this attempt has finished preparing its checkout, its lease
+        # protects only the checkout. Other copies may still need the source.
+        if owner and owner["ready"]:
+            continue
         details = json.loads(owner["details"]) if owner else {}
-        # A reader can point directly at another chat's checkout. Its recorded
-        # source is lineage, not a pending copy, once preparation is complete.
-        if row["access_mode"] == "shared" and owner and (owner["ready"] or details.get("snapshot") == "none"):
+        # A direct reader of an existing checkout never copies the source.
+        if row["access_mode"] == "shared" and details.get("snapshot") == "none":
             continue
         if row["conversation_id"] != job["conversation"] or not original:
             conflicts.append(dict(row, reason="source_reserved"))
         elif not owner:
             conflicts.append(dict(row, reason="unverified_snapshot"))
-        elif not owner["ready"] and not details.get("committed_only"):
+        elif not details.get("committed_only"):
             waits.append([row["dispatch_id"], owner["attempt"]])
     return conflicts, waits
 

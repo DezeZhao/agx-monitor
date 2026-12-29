@@ -90,6 +90,62 @@ class WorkspaceSharing(unittest.TestCase):
         self.assertEqual(self.plan("edit").directory, self.repo)
         self.recheck("edit")
 
+    def check_source_write_after_copy(self, tree_executor, source_executor):
+        routing.save_workspace_mode("room", "worktree")
+        routing.save_workspace_mode("other", "in-place")
+        (self.repo / "hello.txt").write_text("before")
+        self.submit("tree", tree_executor, "write")
+        job, plan, created = self.job("tree"), self.plan("tree"), []
+        checkout = ws.working_directory(job, plan=plan, created=created)
+        # Files on disk alone do not confirm that the worker finished copying.
+        with self.assertRaises(routing.ResourceConflictError) as blocked:
+            self.submit("edit", source_executor, "write", chat="other")
+        self.assertEqual(blocked.exception.conflicts[0]["reason"], "source_reserved")
+        self.assertIsNone(self.job("edit"))
+        with routing.connection(True) as db:
+            ws.finish_preparation(db, job, plan, created)
+        info = self.submit("edit", source_executor, "write", chat="other")
+        self.assertEqual((info["waiting_for"], info["shared_with"]), ([], []))
+        self.recheck("edit")
+        self.assertEqual(self.activate("edit"), self.repo)
+        (self.repo / "hello.txt").write_text("after")
+        self.assertEqual((checkout / "hello.txt").read_text(), "before")
+        self.assertEqual(self.job("tree")["status"], "running")
+
+    def test_cross_chat_codex_source_write_after_dsh_copy(self):
+        self.check_source_write_after_copy("dsh", "codex")
+
+    def test_cross_chat_dsh_source_write_after_codex_copy(self):
+        self.check_source_write_after_copy("codex", "dsh")
+
+    def test_ready_checkout_does_not_release_another_pending_copy(self):
+        routing.save_workspace_mode("other", "in-place")
+        for did in ("first", "pending"):
+            self.submit(did, "dsh", "write", request="worktree")
+        self.activate("first")
+        with self.assertRaises(routing.ResourceConflictError) as blocked:
+            self.submit("edit", "codex", "write", chat="other")
+        self.assertEqual([(row["dispatch_id"], row["reason"]) for row in blocked.exception.conflicts],
+                         [("pending", "source_reserved")])
+        self.activate("pending")
+        self.assertEqual(self.submit("edit", "codex", "write", chat="other")["waiting_for"], [])
+        self.recheck("edit")
+
+    def test_stale_ready_record_cannot_release_source(self):
+        routing.save_workspace_mode("other", "in-place")
+        self.submit("copy", "dsh", "write", request="worktree")
+        attempt = self.job("copy")["attempt_id"]
+        root = str(self.plan("copy").resource_path)
+        for token, path in (("old-attempt", root), (attempt, root + "-old")):
+            with self.subTest(token=token, path=path):
+                with routing.connection(True) as db:
+                    db.execute("UPDATE workspace_runs SET ready=1,attempt=?,root=? WHERE dispatch='copy'",
+                               (token, path))
+                with self.assertRaises(routing.ResourceConflictError) as blocked:
+                    self.submit("edit", "codex", "write", chat="other")
+                self.assertEqual(blocked.exception.conflicts[0]["reason"], "source_reserved")
+                self.assertIsNone(self.job("edit"))
+
     def test_plain_folders_and_nested_git_write(self):
         plain = self.root / "plain"
         plain.mkdir()

@@ -20,7 +20,7 @@ import routing
 
 
 def task(request):
-    matches = re.findall(r"marker-(?:codex|dsh)-[1-8]|review-(?:codex|dsh)", json.dumps(request))
+    matches = re.findall(r"marker-(?:codex|dsh)-[1-9]|review-(?:codex|dsh)", json.dumps(request))
     return matches[-1] if matches else None
 
 
@@ -243,6 +243,40 @@ def run():
                 actual = Path(json.loads(row["trace"])["workdir"])
                 assert row["mode"] == "read-only" and actual == cwd, (row["id"], row["mode"], actual, cwd)
         print("PASS three in-place writers and two concurrent read-only reviews across chats, lease release")
+
+        # A different chat with a saved In-place policy may edit the source
+        # as soon as the worktree worker reaches its provider.
+        dsh.barrier = codex.barrier = threading.Barrier(2)
+        stack.callback(dsh.barrier.abort)
+        routing.save_workspace_mode("isolated", "worktree")
+        routing.choose("isolated", "dsh")
+        tree = routing.prepare("isolated", "marker-dsh-9", "Write marker-dsh-9", str(cwd),
+                               mode="write", dsh_agent="standard")
+        checkout = Path(tree["workspace"]["directory"])
+        assert checkout != cwd
+        until = time.monotonic() + 60
+        while "marker-dsh-9" not in dsh.started:
+            if time.monotonic() >= until:
+                raise TimeoutError("worktree worker did not reach the provider")
+            time.sleep(.1)
+        routing.choose("other", "codex")
+        direct = routing.prepare("other", "marker-codex-9", "Write marker-codex-9", str(cwd), mode="write")
+        assert Path(direct["workspace"]["directory"]) == cwd and not direct["workspace"]["waiting_for"]
+        until = time.monotonic() + 100
+        while time.monotonic() < until:
+            with routing.connection() as db:
+                rows = db.execute("SELECT status FROM jobs WHERE id IN ('marker-dsh-9','marker-codex-9')").fetchall()
+                assert len(rows) == 2 and all(row["status"] in ("running", "completed") for row in rows)
+                if all(row["status"] == "completed" for row in rows):
+                    assert db.execute("SELECT count(*) FROM resource_leases").fetchone()[0] == 0
+                    break
+            time.sleep(.25)
+        else:
+            raise TimeoutError("cross-chat source write")
+        for folder, other, name in ((checkout, cwd, "marker-dsh-9"), (cwd, checkout, "marker-codex-9")):
+            assert (folder / (name + ".txt")).read_text().strip() == name
+            assert not (other / (name + ".txt")).exists()
+        print("PASS cross-chat source write during a running worktree write, files isolated and leases released")
 
 
 if __name__ == "__main__":

@@ -14,9 +14,9 @@
 
 [#130](https://github.com/Lyl101010/antigravity-codex-monitor/issues/130) 派单和续接向宿主直接声明 9 处可选字符串枚举，沿用原有参数校验和默认值。更新预加载用量估算。
 
-[#131](https://github.com/Lyl101010/antigravity-codex-monitor/issues/131) 始终原地和始终 Worktree 支持 Codex 与 DSH 在同一目录并行读写，覆盖跨聊天和普通文件夹。智能决定继续按占用情况隔离新写单。同一原生会话、快照源目录和旧启动器的安全检查独立生效。
+[#131](https://github.com/Lyl101010/antigravity-codex-monitor/issues/131) 始终原地和始终 Worktree 支持 Codex 与 DSH 在同一目录并行读写，覆盖跨聊天和普通文件夹。工作树快照全部准备好后，其他聊天即可在源目录写入，无需等待工作树任务结束。智能决定继续按占用情况隔离新写单。同一原生会话、快照源目录和旧启动器的安全检查独立生效。
 
-Dispatch and continuation now publish nine optional string enums directly and retain server-side validation. In-place and Worktree allow parallel reads and writes across chats and executors, including in plain folders. Auto still isolates busy Git projects. Native sessions and worktree snapshots keep their existing protections.
+Dispatch and continuation now publish nine optional string enums directly and retain server-side validation. In-place and Worktree allow parallel reads and writes across chats and executors, including in plain folders. Once all snapshots are ready, other chats can write to the source directory while worktree jobs continue. Auto still isolates busy Git projects. Native sessions and worktree snapshots keep their existing protections.
 
 Running tasks now follow the start time of the latest round. A single click replaces the request preview with the full text. DSH labels reflect the stored receipt policy for each round. Chat cards, the sidebar and the picker share the same total and page. History and search counts stay independent. Paging reuses session summaries and fetches the selected log separately.
 
