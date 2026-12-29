@@ -227,7 +227,7 @@ def check_start(db, job, executor, options=None, *, retry=False, panel_receipt=N
         if not event_followup.available(db, job['conversation']) or not event_followup.watched(db, job['id']):
             raise ValueError("DSH events unavailable. Dispatch was not started.")
         try:
-            record = json.loads((routing.database().parent / '.monitor-listener.json').read_bytes())
+            record = event_followup.read_listener_record()
         except (OSError, ValueError):
             record = {}
         if record.get('dsh_alerts') != 2:

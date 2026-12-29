@@ -1,5 +1,5 @@
 """Issue #124. Only temporary ledgers, private child processes and a local host journal."""
-from contextlib import closing
+from contextlib import closing, contextmanager
 import json
 import os
 from pathlib import Path
@@ -86,6 +86,54 @@ e.supervise(stall_seconds={stall},poll_seconds=.2)
     def confirmations(self):
         with routing.connection() as db:
             return db.execute("SELECT count(*) FROM event_confirmations").fetchone()[0]
+
+    @contextmanager
+    def windows_listener(self):
+        c = self.c
+        pid = os.getpid()
+        path = c.root / ".monitor-listener.json"
+        record = dict(pid=pid, port=12345, heartbeat=routing.now_ms(), build='f'*24)
+        with routing.connection(True) as db:
+            db.execute("INSERT INTO event_listeners VALUES ('*',12345,?)", (pid,))
+        with events.locked(c.root / ".monitor-event-sidecar.lock", wait=False) as holder, \
+                patch.object(events, "os") as platform:
+            platform.name = "nt"
+            holder.truncate(1)
+            holder.write(str(pid).encode("ascii"))
+            holder.flush()
+            events.followup_hook.save(path, record)
+            yield path
+
+    def test_register_during_windows_heartbeat_replace(self):
+        with self.windows_listener() as path:
+            # Only the read races with os.replace. Register exactly once.
+            reads = [PermissionError(13, "busy"), path.read_bytes()]
+            with patch.object(Path, "read_bytes", autospec=True, side_effect=reads) as read:
+                self.assertTrue(events.register(self.c.owner, "first"))
+                self.assertEqual([call.args for call in read.call_args_list], [(path,), (path,)])
+            with routing.connection() as db:
+                self.assertTrue(events.watched(db, "first"))
+
+    def test_heartbeat_retry_does_not_trust_stale_or_unreadable_records(self):
+        stale = json.dumps(dict(pid=os.getpid(), port=12345, heartbeat=routing.now_ms()-30000)).encode()
+        denied = PermissionError(13, "busy")
+        with self.windows_listener(), patch.object(events.time, "sleep") as sleep:
+            for response in (stale, b"{", b"[]", FileNotFoundError()):
+                with self.subTest(response=response), patch.object(Path, "read_bytes", side_effect=[denied, response]) as read:
+                    self.assertFalse(events.register(self.c.owner, "first"))
+                    self.assertEqual(read.call_count, 2)
+            sleep.reset_mock()
+            with patch.object(Path, "read_bytes", side_effect=denied) as read:
+                self.assertFalse(events.register(self.c.owner, "first"))
+                self.assertGreater(read.call_count, 1)
+                self.assertLessEqual(sum(call.args[0] for call in sleep.call_args_list), .04)
+        with patch.object(events, "os") as platform:
+            platform.name = "posix"
+            with patch.object(Path, "read_bytes", side_effect=denied) as read:
+                self.assertFalse(events.register(self.c.owner, "first"))
+                read.assert_called_once()
+        with routing.connection() as db:
+            self.assertFalse(events.watched(db, "first"))
 
     def test_exit_after_claim_then_resume_all_chats_without_new_request(self):
         c = self.c

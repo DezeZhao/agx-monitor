@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import runpy
 import secrets
+import shutil
 import sys
 import tempfile
 import unittest
@@ -52,7 +53,7 @@ class Preferences(unittest.TestCase):
         for version in ("2.8.13", "2.8.14"):
             entry = old()
             edits = policy.defaults(entry, version)
-            self.assertEqual(len(edits), 14)
+            self.assertEqual(len(edits), 15)
             self.assertEqual(policy.summary(entry)["eager"], list(policy.CORE))
             self.assertEqual(policy.defaults(entry, version), {})
             policy.merge(entry, edits, undo=True)
@@ -63,6 +64,13 @@ class Preferences(unittest.TestCase):
             entry = old()
             self.assertFalse(policy.defaults(entry, version))
             self.assertEqual(entry, old())
+        legacy = old()
+        del legacy["tools"]["open_codex_monitor_batch"]
+        original = json.loads(json.dumps(legacy))
+        migration = policy.defaults(legacy,"2.8.14")
+        self.assertFalse(legacy["tools"]["open_codex_monitor_batch"]["eager"])
+        policy.merge(legacy,migration,undo=True)
+        self.assertEqual(legacy,original)
         partial = old()
         partial["tools"][policy.OPEN]["background"] = "off"
         self.assertFalse(policy.defaults(partial, "2.8.14"))
@@ -189,6 +197,7 @@ class Preferences(unittest.TestCase):
             self.assertEqual(diagnostics.check_host(target, local)["status"], "host_unknown")
             conn.assert_not_called()
             (folder/"hub_3202.json").unlink()
+            (folder/"hub_3203.json").write_bytes(b'{"truncated":')
             response = conn.return_value.getresponse.return_value
             response.status = 200
             response.read.return_value = json.dumps({"states":[dict(spec=dict(serverName=SERVER, configPath="/other"))]}).encode()
@@ -201,6 +210,43 @@ class Preferences(unittest.TestCase):
             self.assertEqual(diagnostics.check_host(target, local), {"status": "host_unknown"})
             conn.side_effect = TimeoutError(tokens[3201])
             self.assertEqual(diagnostics.check_host(target, local), {"status": "host_unknown"})
+
+    def test_doctor_reports_broken_config_and_expands_home(self):
+        self.file.write_bytes(b'{"mcpServers":')
+        home = self.root.parent
+        args = argparse.Namespace(target_dir=Path("~") / self.root.name, python=None, host=True, workspace=Path("~"))
+        result = {"codex": {"path": ""}, "dsh": {"path": ""}}
+        with patch.dict(os.environ, HOME=str(home), USERPROFILE=str(home)), \
+                patch.object(install, "discover_python", return_value=None), \
+                patch.object(install, "executor_report", return_value=result) as report, \
+                patch.object(diagnostics, "check_host", return_value={}) as check:
+            status = install.doctor(args)
+        self.assertTrue(status["installed"])
+        self.assertEqual(status["tool_loading"]["status"], "invalid")
+        self.assertEqual(report.call_args.args[:2], (self.root, {}))
+        self.assertEqual(check.call_args.args[2], home)
+
+    def test_host_normalizes_home_but_rejects_redirected_registration(self):
+        home = self.root.parent
+        alias = home / "alias"
+        alias.mkdir()
+        profile = alias / ".."
+        target = home / ".gemini/config/plugins" / install.PLUGIN_NAME
+        daemon = home / ".gemini/antigravity/daemon"
+        daemon.mkdir(parents=True)
+        (daemon/"hub_3250.json").write_text(json.dumps(dict(httpPort=3250, pid=os.getpid(),
+            csrfToken=secrets.token_hex(16), subclientType="hub")))
+        local = policy.local_status(self.root)
+        with patch.object(Path, "home", return_value=profile), patch.object(diagnostics.http.client, "HTTPConnection") as conn:
+            response = conn.return_value.getresponse.return_value
+            response.status = 200
+            config = profile / target.relative_to(home) / "mcp_config.json"
+            response.read.return_value = json.dumps({"states": [dict(spec=dict(
+                serverName=SERVER, configPath=str(config)))]}).encode()
+            self.assertEqual(diagnostics.check_host(target, local)["status"], "not_ready")
+            response.read.return_value = json.dumps({"states": [dict(spec=dict(
+                serverName=SERVER, configPath=str(target/"elsewhere/../mcp_config.json")))]}).encode()
+            self.assertEqual(diagnostics.check_host(target, local)["status"], "registration_unknown")
 
     def test_malformed_or_foreign_config_untouched(self):
         for raw in (b'null', b'{"a":1,"a":1}', b'{"mcpServers":{"monitor":{"url":"test"}}}',
@@ -254,6 +300,58 @@ class OnDemand(unittest.TestCase):
         args.update(extra)
         return dict(conversationId="room", toolCall=dict(name="call_mcp_tool", args=args))
 
+    def test_installed_hook_and_dispatch_without_cache_and_during_upgrade(self):
+        import server
+        import followup_hook
+        from mcp.types import CallToolResult
+        name = "open_codex_monitor"
+        with tempfile.TemporaryDirectory() as tmp, patch.object(Path, "home", return_value=Path(tmp)), \
+                patch.dict(os.environ, CODEX_HOME=tmp, DSH_HOME=tmp), patch.object(sys, "path", list(sys.path)), \
+                patch.dict(sys.path_importer_cache), redirect_stderr(io.StringIO()):
+            root = Path(tmp) / ".gemini/config/plugins" / install.PLUGIN_NAME
+            shutil.copytree(PLUGIN, root, ignore=shutil.ignore_patterns("__pycache__"))
+            (root/"mcp_config.json").write_text(json.dumps({"mcpServers": {"monitor": old()}}))
+            bind = runpy.run_path(str(root/"scripts/conversation.py"))["bind"]
+            cache = Path(tmp) / ".gemini/antigravity/mcp" / SERVER / (name+".json")
+            cache.parent.mkdir(parents=True)
+            fields = dict(prompt="task", dispatch_id="job", followup_mode="timer")
+            with patch.object(followup_hook, "ROOT", root), \
+                    patch.object(server, "_route_result", return_value=CallToolResult(content=[])) as submit:
+                for props in (None, {}, {"followup_mode": {}}):
+                    if props is not None:
+                        cache.write_text(json.dumps({"parameters": {"properties": props}}))
+                    for lazy in (False, True):
+                        event = self.event(name, fields) if lazy else dict(
+                            conversationId="room", toolCall=dict(name=name, args=fields))
+                        result = bind(event)
+                        self.assertEqual(result["decision"], "allow")
+                        args = event["toolCall"]["args"] | result["overwrite"]
+                        payload = args["Arguments"] if lazy else args
+                        self.assertEqual("monitor_upgrade_followup" in payload, props == {})
+                        before = submit.call_count
+                        asyncio.run(server.mcp.call_tool(name, payload))
+                        self.assertEqual(submit.call_count, before+1)
+                for bad in (dict(fields, extra={}), dict(fields, monitor_upgrade_followup="timer"),
+                            {"Arguments": dict(fields, monitor_upgrade_followup={})}):
+                    rejected = asyncio.run(server.mcp.call_tool(name, bad))
+                    self.assertTrue(rejected.model_dump(by_alias=True)["isError"])
+                self.assertEqual(submit.call_count, 6)
+
+    def test_invalid_alerts_deny_before_grant(self):
+        import event_followup
+        import followup_hook
+        with patch.object(followup_hook, "use_server_home"), \
+                patch.object(event_followup, "host_state", return_value=("running", PLUGIN)), \
+                patch("dsh_alerts.issue") as issue, redirect_stderr(io.StringIO()):
+            for field in ("notify_mode", "receipt_policy"):
+                for name in ("open_codex_monitor", "continue_monitor_dispatch"):
+                    raw = json.dumps({field: "invalid"})
+                    for event in (self.event(name, raw), dict(conversationId="room",
+                            toolCall=dict(name=name, args={"Arguments": raw}))):
+                        event["artifactDirectoryPath"] = str(PLUGIN)
+                        self.assertEqual(self.bind(event)["decision"], "deny")
+            issue.assert_not_called()
+
     def test_host_rejection_precedes_hook_and_does_not_replay_siblings(self):
         from jsonschema import Draft202012Validator, ValidationError
         from unittest.mock import Mock
@@ -305,13 +403,14 @@ class OnDemand(unittest.TestCase):
         import server
         import dsh_approvals
         cases = {
+            "open_codex_monitor_batch": (dict(batch_id="b", tasks=[dict(dispatch_id="d",prompt="hello")]), dict(followup_mode="auto")),
             "get_dispatch_status": (dict(dispatch_id="d"), dict(final_message_offset=0, final_message_limit=200, include_schedule_control=True)),
             "list_codex_models": ({}, dict(cwd="/test")),
             "list_dsh_models": ({}, dict(cwd="/test")),
             "list_dsh_workspaces": ({}, dict(cwd="/test")),
             "list_codex_sessions": (dict(cwd="/test"), dict(limit=3, offset=1)),
             "list_dsh_sessions": ({}, dict(cwd="/test", limit=3, offset=1, all_projects=True)),
-            "read_dsh_session": (dict(session_id="session-a"), dict(offset=1, limit=3)),
+            "read_session": (dict(session_ids=["session-a"]), dict(executor="dsh", limit=3)),
             "set_monitor_executor": (dict(executor="dsh"), dict(cwd="/test")),
             "steer_monitor_dispatch": (dict(dispatch_id="d", message='中文\n{"a":1}'), dict(steer_id="stable", delivery_mode="queue", fallback="fail")),
             "reply_to_monitor_question": (dict(dispatch_id="d", question_id="q", reply_id="r", answers={"a":[1,False,None,"中文"]}),
@@ -325,10 +424,10 @@ class OnDemand(unittest.TestCase):
         self.assertEqual(set(cases), set(policy.MODEL_TOOLS)-set(policy.CORE))
         async def exercise():
             published = await server.mcp.list_tools()
-            self.assertEqual(len(published), 47)
+            self.assertEqual(len(published), 49)
             app_only = {t.name for t in published if (t.model_dump(by_alias=True).get("_meta") or {})
                         .get("ui", {}).get("visibility") == ["app"]}
-            self.assertEqual(len(app_only), 31)
+            self.assertEqual(len(app_only), 32)
             self.assertEqual({t.name for t in published} - app_only, set(policy.MODEL_TOOLS))
             for name, (minimal, extra) in cases.items():
                 tool = server.mcp._tool_manager.get_tool(name)
@@ -343,7 +442,7 @@ class OnDemand(unittest.TestCase):
                         expected = fields.copy()
                         if name in mcp_input.SCOPED_TOOLS:
                             expected["conversation_id"] = "room"
-                        if name == "notify_conversation":
+                        if name in ("notify_conversation","read_session"):
                             expected["proof"] = "verified"
                         for shape in (fields, json.dumps(fields), json.dumps(json.dumps(fields))):
                             event = self.event(name, shape)
@@ -368,6 +467,6 @@ class OnDemand(unittest.TestCase):
                         args = {"Arguments": dict(minimal, **forged)}
                         self.assertIn("Invalid Monitor fields", str(await server.mcp.call_tool(name, args)))
                     self.assertFalse(seen)
-        with patch("dsh_notices.attest", return_value="verified"), patch("dsh_approvals.attest", return_value=True), \
+        with patch("session_cursor.attest", return_value="verified"), patch("dsh_notices.attest", return_value="verified"), patch("dsh_approvals.attest", return_value=True), \
                 patch("dsh_answers.attest", return_value=True), patch("mcp_input.diagnostic"):
             asyncio.run(exercise())

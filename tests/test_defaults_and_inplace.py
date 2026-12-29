@@ -60,6 +60,17 @@ class DefaultsAndInPlaceTests(unittest.TestCase):
             "workspace_kind": "worktree" if plan.target else "in-place",
             "session_id": "native-" + did}, "completed")
 
+    def test_ask_preference_cannot_waive_workspace_confirmation_for_another_executor(self):
+        routing.save_global_defaults(default_executor="ask", workspace_mode="worktree")
+        with self.assertRaises(routing.FirstChoiceRequired):
+            routing.choose("both", "dsh")
+        pending = routing.prepare("both", "staged", "edit", str(self.repo), mode="write",
+                                  workspace_mode="in-place", dsh_permission="read-only")
+        self.assertEqual(pending["status"], "pending")
+        self.assertTrue(pending["workspace_confirmation"])
+        self.spawn.assert_not_called()
+        routing.cancel_pending("both", "staged")
+
     def test_new_dsh_write_can_override_git_mode_without_changing_defaults(self):
         routing.save_global_defaults(default_executor="dsh", workspace_mode="worktree")
         pending = routing.prepare("dsh", "fixed", "edit", str(self.repo), workspace_mode="in-place")

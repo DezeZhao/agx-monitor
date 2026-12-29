@@ -63,6 +63,19 @@ class BriefReceiptTests(unittest.TestCase):
             r["final_message_length"] = len(text)
         return r
 
+    def test_hook_inherits_brief_setting_without_overriding_process(self):
+        key = followup_hook.BRIEF_ENV
+        config = {"mcpServers": {"monitor": {"env": {key: "yes", "UNRELATED": "private"}}}}
+        (self.root / "mcp_config.json").write_text(json.dumps(config), encoding="utf-8")
+        with mock.patch.object(followup_hook, "ROOT", self.root), mock.patch.dict(os.environ):
+            os.environ.pop("UNRELATED", None)
+            followup_hook.use_server_home()
+            self.assertTrue(followup_hook.brief_enabled())
+            self.assertNotIn("UNRELATED", os.environ)
+            os.environ[key] = "off"
+            followup_hook.use_server_home()
+            self.assertFalse(followup_hook.brief_enabled())
+
     def test_default_off_and_env_flag_precedence(self):
         self.assertFalse(followup_hook.brief_enabled())
 
@@ -241,10 +254,10 @@ class BriefReceiptTests(unittest.TestCase):
         self._enable_brief()
         orig_save = followup_hook.save
 
-        def flaky_save(path, data):
+        def flaky_save(path, data, **kwargs):
             if str(path).endswith("-brief.json"):
                 raise OSError("disk full")
-            return orig_save(path, data)
+            return orig_save(path, data, **kwargs)
 
         receipt2 = self._base_receipt(dispatch="job-err", text="hello")
         with mock.patch("dispatch_status.full_final_message", return_value="hello"):
@@ -323,6 +336,50 @@ class BriefReceiptTests(unittest.TestCase):
         self.assertEqual(followup_hook.batch_receipt_filename(
             self.artifacts, "job-1", "completed", "att-1"), legacy)
 
+    def test_equal_timestamps_do_not_promote_a_stale_revision(self):
+        self._enable_brief()
+        original = self._base_receipt(text="old")
+        followup_hook.write_receipt(self.artifacts, "job-1", original)
+        brief = self.artifacts / followup_hook.brief_filename("job-1")
+        standard = self.artifacts / followup_hook.receipt_filename("job-1")
+        self.assertEqual(json.loads(brief.read_bytes())["revision"], original["revision"])
+        current = dict(original, final_message="new", revision="rev-456")
+        followup_hook.save(standard, current)
+        ns = standard.stat().st_mtime_ns
+        os.utime(brief, ns=(ns, ns))
+        self.assertEqual(followup_hook.notice_receipt_filename(self.artifacts, "job-1", current), standard.name)
+        self.assertEqual(followup_hook.batch_receipt_filename(
+            self.artifacts, "job-1", "completed", "att-1"), standard.name)
+
+    def test_short_reply_never_points_to_an_old_full_file(self):
+        self._enable_brief()
+        current = self._base_receipt(text="short")
+        followup_hook.write_receipt(self.artifacts, "job-1", current)
+        full = self.artifacts / followup_hook.full_message_filename("job-1")
+        full.write_text("old text", encoding="utf-8")
+        selected = self.artifacts / followup_hook.notice_receipt_filename(self.artifacts, "job-1", current)
+        notice = followup_hook.terminal_notice("job-1", current, selected)
+        self.assertIn(selected.name, str(notice))
+        self.assertNotIn(full.name, str(notice))
+
+    def test_unavailable_locked_receipt_does_not_starve_other_watches(self):
+        watches = self.artifacts / ".monitor-followup"
+        watches.mkdir()
+        standard = self.artifacts / followup_hook.receipt_filename("lost")
+        followup_hook.save(standard, dict(dispatch_id="lost", timer_pending=True))
+        followup_hook.save(watches / (followup_hook.key("next") + ".json"), {"id": "next"})
+        original = Path.unlink
+        def locked(path, **kwargs):
+            if path == standard:
+                raise PermissionError("reader")
+            return original(path, **kwargs)
+        with mock.patch.object(Path, "unlink", locked), \
+                mock.patch.object(dispatch_status, "summary", side_effect=[ValueError(), self._base_receipt("next")]), \
+                mock.patch.object(followup_hook, "write_receipt", wraps=followup_hook.write_receipt) as write:
+            followup_hook.read_watches(self.artifacts, watches, "conv-1", "lost")
+        self.assertEqual([c.args[1] for c in write.call_args_list], ["lost", "next"])
+        self.assertTrue(json.loads((self.artifacts/followup_hook.receipt_filename("next")).read_bytes())["timer_pending"])
+
     @unittest.skipUnless(os.name == "nt", "Windows file sharing")
     def test_open_windows_reader_does_not_block_delivery_or_recovery(self):
         self._enable_brief()
@@ -334,7 +391,7 @@ class BriefReceiptTests(unittest.TestCase):
                 receipt = dict(self._base_receipt(text="A" * 2600), mode="write")
                 followup_hook.write_receipt(self.artifacts, "job-1", receipt)
                 receipt.update(attempt_id="att-2", final_message="B" * 2600)
-                with path.open("rb"):
+                with path.open("rb"), mock.patch("dispatch_log.time.sleep", side_effect=AssertionError("retry under lock")):
                     followup_hook.write_receipt(self.artifacts, "job-1", receipt)
                     self.assertEqual(json.loads(legacy.read_bytes()), receipt)
                     self.assertEqual(followup_hook.notice_receipt_filename(

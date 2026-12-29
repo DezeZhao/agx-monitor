@@ -17,13 +17,14 @@ CONFIG = "mcp_config.json"
 SERVER_SCRIPT = "${PLUGIN_ROOT}/server.py"
 # Antigravity Desktop 2.43.1, v2.8.15 declarations. Preview estimates, never a gate.
 _COSTS = {
-    OPEN: (2252, 7), CONTINUE: (1438, 9), "get_dispatch_status": (559, 7),
+    "open_codex_monitor_batch": (516, 9),
+    OPEN: (915, 7), CONTINUE: (884, 9), "get_dispatch_status": (559, 7),
     "set_monitor_executor": (390, 8), "reply_to_monitor_question": (791, 9),
     "steer_monitor_dispatch": (562, 8), "cancel_monitor_dispatch": (773, 9),
     "list_dsh_models": (264, 6), "list_codex_models": (257, 7),
     "list_dsh_workspaces": (226, 7), "manage_dsh_workspace": (560, 8),
     "list_codex_sessions": (312, 7), "list_dsh_sessions": (332, 7),
-    "read_dsh_session": (330, 6), "notify_conversation": (614, 7),
+    "read_session": (1193, 5), "notify_conversation": (614, 7),
     "respond_to_dsh_delegation": (376, 9),
 }
 
@@ -125,9 +126,21 @@ def merge(entry, edits, *, undo=False):
 
 
 def defaults(entry, previous="", *, keep=False):
+    # Preserve explicit opt-outs, allowlists and custom loading on rename.
+    old_name, new_name = "read_dsh_session", "read_session"
+    tools = entry.get("tools", {})
+    if old_name in tools:
+        prior = tools.pop(old_name)
+        if not isinstance(prior,dict):
+            raise ValueError("Invalid legacy session loading")
+        tools[new_name] = {**prior, **tools.get(new_name,{})}
+    for field in ("disabledTools","enabledTools"):
+        if old_name in entry.get(field,[]):
+            entry[field] = list(dict.fromkeys(new_name if v==old_name else v for v in entry[field]))
     old = flags(entry)
     legacy = (previous in ("2.8.13", "2.8.14") and not keep
-              and entry.get("tools") == {n: {"eager": True} for n in MODEL_TOOLS})
+              and entry.get("tools") in ({n: {"eager": True} for n in MODEL_TOOLS if n != "open_codex_monitor_batch"},
+                                        {n: {"eager": True} for n in MODEL_TOOLS}))
     edits = changes(entry, {n: n in CORE for n in MODEL_TOOLS if legacy or old[n] is None})
     merge(entry, edits)
     return edits if legacy else {}
@@ -159,6 +172,9 @@ def history(raw, entry):
         if (not isinstance(row, dict) or set(row) != {"kind", "edits"} or row["kind"] not in ("migration", "change")
                 or not isinstance(row["edits"], dict) or not row["edits"]):
             raise ValueError("Invalid Monitor loading record")
+        if "read_dsh_session" in row["edits"]:
+            legacy = row["edits"].pop("read_dsh_session")
+            row["edits"].setdefault("read_session",legacy)
         for n, e in row["edits"].items():
             if (n not in MODEL_TOOLS or not isinstance(e, dict) or set(e) != {"was", "now", "created"}
                     or type(e.get("now")) is not bool or e["now"] is e["was"]

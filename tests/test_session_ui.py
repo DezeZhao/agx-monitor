@@ -79,14 +79,19 @@ async function run(){
     frame.style.width=width+'px';state.language=lang;push();
     await until(()=>q('[data-checkpoints]')&&q('#single-owner').textContent.includes('改名')&&doc().documentElement.lang===lang,'renamed DSH owner');
     q('[data-checkpoints]').click();
-    await until(()=>q('.goal-history div p'),'first checkpoint');
-    const view=q('.goal-history'),more=view.lastElementChild;
+    await until(()=>q('.goal-history .pv-record'),'first checkpoint');
+    const view=q('.goal-history'),more=view.querySelector(".pv-more");
     check(!view.querySelector('img')&&view.textContent.includes('<img src=invalid>'),'plain text');
     check(view.getBoundingClientRect().right<=width+1,'history width');
     more.click();await until(()=>more.hidden&&view.textContent.includes('OLD.txt'),'older checkpoint');
-    const [current,older]=view.querySelectorAll('div p');
-    check(current.textContent.split('\n')[0].endsWith(lang==='en'?'Running · 1 file':'执行中 · 1 个文件'),'checkpoint status and singular count');
-    check(older.textContent.split('\n')[0].endsWith(lang==='en'?'Paused · 2 files':'已暂停 · 2 个文件'),'older status and plural count');
+    const [current,older]=view.querySelectorAll('.pv-record');
+    check(current.querySelector('.pv-phase').textContent===(lang==='en'?'Running':'执行中')&&
+      current.querySelector('summary').textContent===(lang==='en'?'1 file':'1 个文件'),'checkpoint status and singular count');
+    check(older.querySelector('.pv-phase').textContent===(lang==='en'?'Paused':'已暂停')&&
+      older.querySelector('summary').textContent===(lang==='en'?'2 files':'2 个文件'),'older status and plural count');
+    check(current.querySelector('details').open&&!older.querySelector('details').open,'latest expanded');
+    older.querySelector('summary').click();
+    check(older.querySelector('details').open&&older.querySelectorAll('li').length===2,'expand files');
     view.querySelector('button').click();await until(()=>!q('.goal-history'),'close');
   }
 }

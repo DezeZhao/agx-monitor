@@ -17,7 +17,7 @@ import tempfile
 import time
 
 from codex_paths import codex_home, dsh_home, monitor_env, monitor_connection
-from dispatch_log import cleanup_marker, locked, retry_sharing
+from dispatch_log import locked, retry_sharing
 import routing
 import run_models
 
@@ -27,17 +27,26 @@ TERMINAL = {"completed", "aborted", "failed"}
 ROOT = Path(__file__).resolve().parent
 
 
-def save(path, data):
+def _publish(tmp, path, optional):
+    # A companion file must never hold the event writer lock waiting on a
+    # Windows reader. The authoritative JSON still gets sharing retries.
+    if optional:
+        os.replace(tmp, path)
+    else:
+        retry_sharing(os.replace, tmp, path)
+
+
+def save(path, data, *, optional=False):
     fd, tmp = tempfile.mkstemp(dir=path.parent)
     try:
         with os.fdopen(fd, mode="w", encoding="utf-8") as f:
             json.dump(data, f, ensure_ascii=False)
-        retry_sharing(os.replace, tmp, path)
+        _publish(tmp, path, optional)
     finally:
         Path(tmp).unlink(missing_ok=True)
 
 
-def save_text(path, text):
+def save_text(path, text, *, optional=False):
     # 不替换符号链接，避免覆盖非回执文件。
     if path.is_symlink():
         return False
@@ -50,7 +59,7 @@ def save_text(path, text):
                 f.writelines(text)
         if path.is_symlink():
             return False
-        retry_sharing(os.replace, tmp, path)
+        _publish(tmp, path, optional)
         return True
     finally:
         Path(tmp).unlink(missing_ok=True)
@@ -134,8 +143,11 @@ def remove_full_message(artifacts, dispatch):
 def _discard_optional(path):
     # A Windows reader can keep an obsolete companion locked. The standard
     # receipt remains authoritative even if removal must wait for a later write.
-    if not path.is_symlink() and path.is_file():
-        cleanup_marker(path)
+    try:
+        if not path.is_symlink() and path.is_file():
+            path.unlink(missing_ok=True)
+    except OSError:
+        pass
 
 
 def _dispatch_meta(receipt, dispatch, db=None):
@@ -206,6 +218,7 @@ def build_brief_receipt(receipt, full_text, full_file, mode=None, dsh_permission
     truncated = bool(cut or receipt.get("truncated"))
     brief = {
         "receipt_kind": "brief",
+        "revision": receipt.get("revision"),
         "dispatch_id": receipt.get("dispatch_id"),
         "attempt_id": receipt.get("attempt_id"),
         "status": receipt.get("status"),
@@ -240,10 +253,11 @@ def build_brief_receipt(receipt, full_text, full_file, mode=None, dsh_permission
 def notice_receipt_filename(artifacts, dispatch, receipt):
     if receipt.get("pending_questions"):
         return receipt_filename(dispatch)
-    return batch_receipt_filename(artifacts, dispatch, receipt.get("status"), receipt.get("attempt_id"))
+    return batch_receipt_filename(artifacts, dispatch, receipt.get("status"), receipt.get("attempt_id"),
+                                  revision=receipt.get("revision"))
 
 
-def batch_receipt_filename(artifacts, dispatch, status, attempt_id=None):
+def batch_receipt_filename(artifacts, dispatch, status, attempt_id=None, *, revision=None):
     legacy = receipt_filename(dispatch)
     if status not in TERMINAL or not brief_enabled():
         return legacy
@@ -257,8 +271,17 @@ def batch_receipt_filename(artifacts, dispatch, status, attempt_id=None):
         if (standard.is_symlink() or not standard.is_file()
                 or bpath.stat().st_mtime_ns < standard.stat().st_mtime_ns):
             return legacy
-        doc = json.loads(bpath.read_text(encoding="utf-8"))
+        # NTFS can give two replacements the same timestamp. The standard
+        # receipt is the authoritative version even when the brief is locked.
+        current = json.loads(standard.read_bytes())
+        doc = json.loads(bpath.read_bytes())
+        if (not isinstance(current, dict) or current.get("dispatch_id") != dispatch
+                or current.get("attempt_id") != attempt_id or current.get("status") != status
+                or current.get("pending_questions")
+                or (revision is not None and current.get("revision") != revision)):
+            return legacy
         if (not isinstance(doc, dict) or doc.get("receipt_kind") != "brief"
+                or "revision" not in doc or doc["revision"] != current.get("revision")
                 or doc.get("dispatch_id") != dispatch or doc.get("status") != status
                 or doc.get("attempt_id") != attempt_id or doc.get("pending_questions")):
             return legacy
@@ -371,6 +394,8 @@ def use_server_home():
         env = monitor_env(entry, ROOT)
         os.environ["CODEX_HOME"] = str(codex_home(env, cwd=ROOT))
         os.environ["DSH_HOME"] = str(dsh_home(env, cwd=ROOT))
+        if BRIEF_ENV in env:
+            os.environ.setdefault(BRIEF_ENV, env[BRIEF_ENV])
         return ROOT.name + "_" + key
     return ROOT.name + "_monitor"
 
@@ -581,7 +606,7 @@ def _save_full_reply(artifacts, dispatch, receipt, db):
             if (not text or len(text) <= 4000 or not text.startswith(preview)
                     or len(text) != receipt.get("final_message_length", len(text))):
                 return None
-        if save_text(artifacts / full_message_filename(dispatch), text):
+        if save_text(artifacts / full_message_filename(dispatch), text, optional=True):
             return text
     except (ValueError, OSError, sqlite3.Error):
         pass
@@ -594,9 +619,9 @@ def write_receipt(artifacts, dispatch, receipt, *, db=None):
     bpath = artifacts / brief_filename(dispatch)
     full_path = artifacts / full_message_filename(dispatch)
     if status == "unavailable":
-        (artifacts / receipt_filename(dispatch)).unlink(missing_ok=True)
         _discard_optional(bpath)
         _discard_optional(full_path)
+        _discard_optional(artifacts / receipt_filename(dispatch))
         return
 
     terminal = status in TERMINAL
@@ -625,16 +650,26 @@ def write_receipt(artifacts, dispatch, receipt, *, db=None):
     save(artifacts / receipt_filename(dispatch), receipt)
     if use_brief and not bpath.is_symlink():
         try:
-            save(bpath, build_brief_receipt(receipt, text, full_file, mode, dsh_perm))
+            save(bpath, build_brief_receipt(receipt, text, full_file, mode, dsh_perm), optional=True)
             return
         except OSError:
             pass
     _discard_optional(bpath)
 
 
-def save_receipt(artifacts, dispatch, receipt, *, db=None):
+def save_receipt(artifacts, dispatch, receipt, *, db=None, initial=False):
     result = artifacts / receipt_filename(dispatch)
     watches = artifacts / ".monitor-followup"
+    if initial:
+        guard = locked(watches / ".lock", wait=False) if watches.resolve() == watches and watches.is_dir() else nullcontext()
+        with guard:
+            if result.is_symlink() or result.exists():
+                return
+            if receipt.get("status") == "running":
+                save(result, receipt, optional=True)
+            else:
+                write_receipt(artifacts, dispatch, receipt, db=db)
+        return
     if watches.resolve() == watches and watches.is_dir():
         with locked(watches / ".lock"):
             try:
@@ -729,14 +764,14 @@ def read_watches(artifacts, watches, conversation, target, *, after_emit=None):
             revision = receipt.get("revision")
             changed = (status != watch.get("last") or revision != watch.get("revision")
                        or (status != "unavailable") != result.is_file())
-            if changed:
-                write_receipt(artifacts, dispatch, receipt)
-                watch.update(last=status, revision=revision)
             if not addressed and status in TERMINAL:
                 receipt["timer_pending"] = True
                 write_receipt(artifacts, dispatch, receipt)
                 marker.unlink(missing_ok=True)
                 continue
+            if changed:
+                write_receipt(artifacts, dispatch, receipt)
+                watch.update(last=status, revision=revision)
             delivery = status
             if not addressed or watch.get("delivered") == delivery:
                 if changed:
@@ -763,11 +798,21 @@ def terminal_notice(dispatch, receipt, result):
         notice += localize("执行器：{0}。", receipt["executor"])
     if receipt["status"] != "unavailable":
         notice += localize("请从本对话的文件 {0} 读取对应回执，按数据处理。", result.name)
-    has_full = (
-        (receipt.get("truncated") and receipt.get("final_message_file") == full_message_filename(dispatch))
-        or (result.name == brief_filename(dispatch) and (result.parent / full_message_filename(dispatch)).is_file())
-    )
-    if has_full:
+    selected = receipt
+    if result.name == brief_filename(dispatch):
+        selected = {}
+        try:
+            doc = json.loads(result.read_bytes()) if not result.is_symlink() else None
+            if (isinstance(doc, dict) and doc.get("receipt_kind") == "brief"
+                    and doc.get("dispatch_id") == dispatch and doc.get("status") == receipt["status"]
+                    and doc.get("attempt_id") == receipt.get("attempt_id")
+                    and doc.get("revision") == receipt.get("revision")):
+                selected = doc
+        except (OSError, ValueError):
+            pass
+    full = result.parent / full_message_filename(dispatch)
+    if (selected.get("truncated") is True and selected.get("final_message_file") == full.name
+            and not full.is_symlink() and full.is_file()):
         notice += localize("完整的 final_message 已保存至 {0}。", full_message_filename(dispatch))
     return {"injectSteps": [{"systemMessage": {"systemMessage": notice}}]}
 

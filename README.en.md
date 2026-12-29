@@ -2,7 +2,7 @@
 
 [简体中文](./README.md) · **English** · [🎮 Live Interactive Demo (No Install)](https://lyl101010.github.io/antigravity-codex-monitor/?lang=en)
 
-[![Version](https://img.shields.io/badge/version-2.8.14-3D6470.svg)](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.14)
+[![Version](https://img.shields.io/badge/version-2.8.15-3D6470.svg)](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.15)
 [![GitHub stars](https://img.shields.io/github/stars/Lyl101010/antigravity-codex-monitor?style=flat-square)](https://github.com/Lyl101010/antigravity-codex-monitor/stargazers)
 [![Antigravity](https://img.shields.io/badge/Antigravity-2.x%20MCP%20App-C96442.svg)](#quick-install-new-users)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20macOS%20%7C%20Linux-4B5563.svg)](#quick-install-new-users)
@@ -30,13 +30,25 @@ During a task, the panel reads local state about every 0.8 seconds. When idle, i
 
 ---
 
-## v2.8.15 (unreleased)
+## v2.8.15
 
-Submit and continue load at startup. The other 14 tools load on demand. If a tool is missing, check the list under **More → Tool loading and recovery**.
+### Inspect sessions and tool failures
 
-Chat cards, the sidebar and the task picker share a page of 50 tasks. Running tasks appear first, ordered by the start of their latest round. Continuing a session adds a round and keeps the task count unchanged. Expand the current page to browse the cards or locate the selected task to return to its page. When the list changes on a later page, you can keep reading or show the latest order. All history shows 15 tasks per page. Search results have their own count.
+Antigravity and dispatched Codex and DSH tasks can use `read_session`. By default it lists the current chat and active tasks with visible messages, tool names, key parameters and error summaries. Keep using `get_dispatch_status` for progress, questions or the final reply of one task.
+
+In **More → Session access**, set access separately for host chats and dispatched tasks. Choose a project directory, all local sessions, or revoke access. Full tool output and child sessions each require a grant and an explicit request with `detail="full"` or `include_subagents=true`. Set `include_thinking=true` for public summaries as `thinking_summary` events. Codex structured `summary_text` items and explicitly public or user-visible Antigravity and DSH summary blocks are supported. Each session reports `available`, `unsupported` or `unavailable`. A query with no public summaries in readable records reports `thinking_unsupported`. Internal prompts and private reasoning stay hidden. Logs may contain private information. Treat them as untrusted data.
+
+To inspect sibling tasks, use `{"exclude_self":true,"exclude_parent":true}`. Filter by `executor`, `project`, `conversation_id` and `session_ids`. Exclude by `exclude_conversation_ids` and `exclude_session_ids`. Pass timezone-aware ISO dates for inclusive `since` and exclusive `until`. Events use Unix milliseconds. Pages default to 100 events and 32,000 characters. Repeat filters with the global or per-session `next_cursor` as `cursor`. Incremental reads return a reusable checkpoint even at the end. Use `range="full"` for a finite snapshot. A single DSH stream also accepts a native `seq` as an exclusive starting point. After expiry or `resync_required`, restart with a narrower time window. Missing turn boundaries are reported as `ambiguous_turn`.
+
+Reload the plugin and refresh the tool list after upgrading from `read_dsh_session`. History files stay in place. For a selected DSH session, start again with `{"executor":"dsh","session_ids":["session-…"],"active_only":false,"detail":"messages"}`. The old text offset is incompatible. Loading preferences and disabled entries follow the rename.
+
+Submit and continue load at startup. The other 15 tools load on demand. If a tool is missing, check the list under **More → Tool loading and recovery**.
+
+Chat cards, the sidebar and the task picker share a page of 50 tasks. New tasks appear first by creation time. Continuations, scheduled wake-ups and completion preserve the original order. Continuing a session only adds a round. Expand the current page to browse the cards or locate the selected task to return to its page. When the list changes on a later page, you can keep reading or show the latest order. All history shows 15 tasks per page. Search results have their own count.
 
 Open a long request in one click. Collapse it to return to the preview. Each DSH round shows the silent or normal receipt policy recorded for that dispatch, if available. Silent receipts apply to ordinary successes. Questions and failures still surface.
+
+Experimental brief terminal receipts are off by default. To enable them, write `1` to `monitor-brief.flag` in `CODEX_HOME`. Write replies over 2,300 characters and read-only replies over 4,000 keep the opening and closing passages with the full text in a separate file. Open questions, a failed full save or a revision mismatch use the standard receipt. Thanks to [@gxxc](https://github.com/gxxc) for [#132](https://github.com/Lyl101010/antigravity-codex-monitor/pull/132).
 
 ## v2.8.14
 
@@ -131,6 +143,7 @@ Switching to DeepSeek Harness shifts the panel into its signature blue palette w
   - **Worktree** remains the default after installing or upgrading. A new worktree carries over uncommitted changes, deletions, new files and initialized submodules in the selected scope. Repositories without a first commit require Git 2.42 or later.
   - **In-place** writes directly in your project. To write to the same original Git checkout across chats, both chats must save In-place or inherit the saved global In-place default. A one-off choice applies only to that task. Monitor warns you about active writers and lets the tasks run in parallel. You can resume a finished in-place writer in its original directory while other sessions are still working. Assign separate files to each task. Check the active writers and physical paths in workspace details. Monitor does not merge concurrent changes to one file.
   - With **In-place** or **Worktree**, Codex and DSH can read and write concurrently within or across chats, including in plain folders. Keep reviews in `read-only` mode and check the actual path. To review a running task's worktree, specify its path. Files may change during the review.
+  - Each managed worktree defaults to one writer. In the current workspace dialog, open **Advanced · Shared writes** and enable **Allow concurrent writes to the same worktree** to let different sessions explicitly target or resume in an existing worktree. Both chats must opt in to share across chats. Edit separate files to avoid overwrites and Git staging conflicts. Turning this option off leaves admitted tasks running. New parallel tasks from the original project still get separate worktrees. Read-only reviews can inspect an active worktree without copying source files or updating submodules.
   - **Auto** writes in place when idle and uses a separate worktree when busy. Both executors can override the chat setting for a new write. Switching a fixed worktree choice to in-place requires confirmation. During an in-place write, new worktrees start from committed files. Wait if you need local edits.
   - When you permanently delete the last linked conversation, Monitor tries to remove the extra worktree created for a parallel dispatch. It keeps fixed worktrees, those still used by tasks or schedules, and those with edits, new files (including Git-ignored files) or local commits.
   - Before cleanup, Monitor checks Codex threads (including archived threads) and native DSH sessions in the current profiles, including sessions started outside Monitor. It keeps the worktree if a session references it or a subdirectory, if the history cannot be verified, or if the check times out or detects a change.
@@ -159,7 +172,11 @@ Open **Workspace → DSH workspace and goals**. The Workspace tab controls folde
 
 When a session resumes in Monitor or DSH Desktop, the plugin repairs missing or stale instruction bindings using the native workspace and keeps the original execution directory. An explicit instructions-only source stays in effect until the next move. The panel and `copy_dsh_project_memory` default to previewing the same four files. Copying requires confirmation.
 
-Choose **Resume a native session** in the panel menu, or use `list_dsh_sessions` or `list_codex_sessions` to find root sessions in this project. Use `read_dsh_session` to page through DSH messages. `get_dispatch_status` reports the latest desktop turn separately. Pass `resume_session_id` to `open_codex_monitor` with the original `cwd` or omit the directory. Initial binding needs no confirmation. Directory checks and action approvals still apply. Check native history before retrying an unconfirmed delivery.
+With DSH selected, use the on-demand tool `open_codex_monitor_batch` for 1–50 independent new normal tasks in the current chat, up to 1 MiB. Supply `conversation_id`, a unique `batch_id` and a `tasks` array. Give each item its own `dispatch_id`, `prompt`, actual `cwd` and `mode`. Assign distinct files to in-place writers. Use single submissions for Goal, continuations and workspace exceptions requiring confirmation.
+
+Check each receipt in input order and follow its event or timer instructions. The panel shows queued and starting tasks and keeps every visible running card current. Recover a lost receipt by original ID or replay the identical batch. Use a new batch ID for corrected unregistered items only. Never resubmit accepted or uncertain jobs under new IDs. Older hosts can request full single-dispatch dashboards with `ANTIGRAVITY_MONITOR_FULL_DISPATCH_STATE=1` in the MCP environment. Set `ANTIGRAVITY_MONITOR_DISABLE_BATCH=1` to pause new batches while keeping recovery and receipt lookup available. Set `ANTIGRAVITY_MONITOR_FULL_LIVE_ROWS=1` to read visible running cards individually.
+
+Choose **Resume a native session** in the panel menu, or use `list_dsh_sessions` or `list_codex_sessions` to find root sessions in this project. Use `read_session` to page through authorized messages. `get_dispatch_status` reports the latest desktop turn separately. Pass `resume_session_id` to `open_codex_monitor` with the original `cwd` or omit the directory. Initial binding needs no confirmation. Directory checks and action approvals still apply. Check native history before retrying an unconfirmed delivery.
 
 Explicitly selected, Monitor-bound DSH sessions can resume across projects after verification of the native ID and working directory. First imports, Codex and session discovery retain their existing project checks. In projects without a linked folder, a new chat can resume a session after Monitor verifies both chats’ project IDs and the native session’s working directory. The standalone browser panel also lets you select a chat in the same project that has never dispatched a task. The header shows the current owner. When replying across chats, choose whether to switch or keep ownership in the panel. On both `open_codex_monitor` and `continue_monitor_dispatch`, `ownership` defaults to `switch` for delivery of this receipt and future notifications to the sending chat. Use `keep` to continue on behalf of the current owner. Earlier receipts and queued notices retain their recipients. Granting access in the new chat leaves queued notices intact. Revoking the original permission stops their delivery.
 
@@ -348,9 +365,9 @@ The dialog shows the Monitor and terminal versions separately. If an older Deskt
 
 ### Missing Monitor tools or parameter errors
 
-In v2.8.15, Monitor preloads `open_codex_monitor` and `continue_monitor_dispatch`. The remaining 14 tools load on demand. The 31 panel actions stay private to the panel. Upgrading a stock all-preloaded v2.8.13 or v2.8.14 configuration converts it once. To retain that setup, add `--keep-tool-loading` to the install command. Mixed choices and explicit restrictions are preserved.
+In v2.8.15, Monitor preloads `open_codex_monitor` and `continue_monitor_dispatch`. The remaining 15 tools load on demand. The 32 panel actions stay private to the panel. Upgrading a stock all-preloaded v2.8.13 or v2.8.14 configuration converts it once. To retain that setup, add `--keep-tool-loading` to the install command. Mixed choices and explicit restrictions are preserved.
 
-Both tools now list optional enum values as strings in the host schema. Omit those fields to use their defaults. Even when the MCP page lists all 47 tools, the host can drop dispatch and continuation if the tool declarations exceed its budget.
+Both tools keep all parameters, shorten the descriptions and omit redundant input titles. They list optional enum values as strings in the host schema. Omit those fields to use their defaults. Even when the MCP page lists all 49 tools, the host can drop dispatch and continuation if the tool declarations exceed its shared budget.
 
 If a tool is missing or the host says it is not enabled, stop that action. In **More → Tool loading and recovery**, review the local list and copy the commands. You can also use the extracted v2.8.15 package directly when the panel is unavailable.
 
@@ -393,6 +410,7 @@ Add any of these under `env` in the MCP entry launching `server.py` inside `~/.g
 | `ANTIGRAVITY_MONITOR_DSH_STORED_AUTH=1` | Opt in to credentials saved in DSH Desktop | Disabled |
 | `ANTIGRAVITY_MONITOR_WRITE_SANDBOX` | Set `workspace-write` to restrict write tasks to the workspace (preserved across upgrades) | `full-access` (read-only tasks always use `read-only`) |
 | `ANTIGRAVITY_MONITOR_FOLLOWUP_MODE` | Override follow-up delivery (`auto`, `event`, or `timer`) | `auto` (prefers event sidecar, falls back to timer) |
+| `ANTIGRAVITY_MONITOR_BRIEF_RECEIPT` | Experimental brief terminal receipts. Only `1`, `true`, `on` and `yes` enable them. The process environment takes precedence over MCP configuration, then `monitor-brief.flag`. | Off |
 
 **Manual CLI cancellation & archiving** (run inside the installed plugin directory):
 - Stop a running dispatch: `python3 dispatch_log.py --cancel DISPATCH_ID` (or stop from the panel menu / chat)

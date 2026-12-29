@@ -99,6 +99,36 @@ def _bound_questions(state, max_bytes):
                     question["questions"] = [{"question": str(summary)[:320] + "…"}]
 
 
+def _reserve_activity(session):
+    """Keep a small independent tail even when one event alone exceeds the page budget."""
+    if session.get("status") != "running" or not session.get("turns"):
+        return
+    turn = session["turns"][-1]
+    def clip(text, limit=520):
+        return str(text or "").encode("utf8", "replace")[:limit].decode("utf8", "ignore")
+    external = turn.get("dsh_external")
+    if external:
+        last = external[-1]
+        turn["activity_preview"] = dict(kind="external", status=last.get("status"),
+                                        text=clip(last.get("reply")), scheduled=bool(last.get("scheduled")))
+        return
+    for event in reversed(turn.get("events", ())):
+        kind = event.get("kind")
+        if kind == "command":
+            preview = dict(kind=kind, cmd=clip(event.get("cmd")), phase=event.get("phase"),
+                           exit_code=event.get("exit_code"))
+        elif kind == "file_change" and event.get("changes"):
+            first = event["changes"][0]
+            preview = dict(kind=kind, count=len(event["changes"]), changes=[dict(
+                kind=first.get("kind"), path=clip(first.get("path"), 260), move_path=clip(first.get("move_path"), 260))])
+        elif kind == "commentary" and (line := str(event.get("text") or "").strip()):
+            preview = dict(kind=kind, text=clip(line))
+        else:
+            continue
+        turn["activity_preview"] = preview
+        return
+
+
 def _fit_state(state, max_bytes, session_id="", dispatch_id=""):
     _bound_questions(state, max_bytes)
     if state.get("codex_quota") is None:
@@ -142,6 +172,7 @@ def _fit_state(state, max_bytes, session_id="", dispatch_id=""):
     # Reserve room for every card before distributing log pages among them.
     details = []
     for session in sessions:
+        _reserve_activity(session)
         turns = session.get("turns", [])
         for record in [session, *turns]:
             for key in ("model", "model_display"):
@@ -273,6 +304,11 @@ def _fit_state(state, max_bytes, session_id="", dispatch_id=""):
         session["turns"] = [target_turn]
         if _payload_size(state) <= max_bytes:
             return state
+        # A single focused turn needs no list sort key. Keep the model
+        # identities and action tokens even at the smallest byte budget.
+        target_turn.pop("dispatch_created_ms", None)
+        if _payload_size(state) <= max_bytes:
+            return state
         _clip_turn_text(target_turn, 0)
         for key in ("cwd", "started_at", "ended_at", "started_fmt", "ended_fmt"):
             if key in target_turn:
@@ -301,6 +337,16 @@ def _fit_state(state, max_bytes, session_id="", dispatch_id=""):
             state.pop(key)
             if _payload_size(state) <= max_bytes:
                 return state
+    if turns:
+        # Long workspace paths can leave a focused turn just over budget.
+        # Omit empty optional metadata only as a last resort. Both workspace
+        # paths, model identity, action tokens and text revisions must survive.
+        for key in ("dispatch_notices", "terminal_delivery", "latest_question_reply",
+                    "question_replies", "pending_questions", "parent_dispatch_id"):
+            if target_turn.get(key) in (None, [], ""):
+                target_turn.pop(key, None)
+        if _payload_size(state) <= max_bytes:
+            return state
     raise ValueError("Dashboard session exceeds its byte budget")
 
 

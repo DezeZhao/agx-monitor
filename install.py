@@ -93,21 +93,26 @@ def executor_report(target, entry, script, python):
 
 def doctor(args):
     target = args.target_dir.expanduser().resolve()
-    settings = read_install_config(target)
-    _, entry = tool_loading.connection(settings)
+    try:
+        _, entry = tool_loading.connection(read_install_config(target))
+    except (ValueError, OSError, RuntimeError):
+        # A damaged registration is a diagnostic result. Probe local defaults
+        # without executing a command from the rejected configuration.
+        entry = {}
     loading = tool_loading.local_status(target)
     if getattr(args, 'host', False):
         from plugin.tool_diagnostics import check_host
-        loading["host"] = check_host(target, loading, getattr(args, 'workspace', None))
+        workspace = getattr(args, 'workspace', None)
+        loading["host"] = check_host(target, loading, workspace.expanduser() if workspace else None)
     python = discover_python(args.python or entry.get('command'))
     if not python and not args.python and entry.get('command'):
         python = discover_python()
-    report = executor_report(args.target_dir, entry, ROOT / 'plugin/executables.py', sys.executable)
+    report = executor_report(target, entry, ROOT / 'plugin/executables.py', sys.executable)
     conflict = (Path.home()/'.gemini/config/skills/codex-worker').exists()
-    previous = updates.installed_version(args.target_dir)
+    previous = updates.installed_version(target)
     package = updates.installed_version(ROOT / 'plugin')
     return {'installed_version': previous, 'package_version': package, 'tool_loading': loading,
-            'major_upgrade': updates.major_notice(previous, package), 'python':python, 'codex':report['codex']['path'], 'codex_version':report['codex'].get('version'), 'dsh':report['dsh']['path'], 'executors':report, 'installed':(args.target_dir/'plugin.json').is_file(), 'source_ui_exists':(ROOT/'plugin/ui/app.html').is_file(), 'installed_ui_exists':(args.target_dir/'ui/app.html').is_file(),
+            'major_upgrade': updates.major_notice(previous, package), 'python':python, 'codex':report['codex']['path'], 'codex_version':report['codex'].get('version'), 'dsh':report['dsh']['path'], 'executors':report, 'installed':(target/'plugin.json').is_file(), 'source_ui_exists':(ROOT/'plugin/ui/app.html').is_file(), 'installed_ui_exists':(target/'ui/app.html').is_file(),
             'standalone_skill_conflict':conflict, 'warning':localize('将保留独立的 codex-worker 技能。Monitor 使用内置的 monitor-dispatch 技能。') if conflict else None}
 
 
@@ -728,10 +733,10 @@ def verify(args):
         panel_tools = {'export_monitor_logs', 'configure_dsh_project', 'copy_dsh_project_memory', 'control_dsh_goal', 'save_new_chat_models', 'save_global_defaults', 'save_workspace_mode',
                        'save_dsh_model_settings', 'save_codex_model_settings', 'set_codex_model_policy', 'set_default_codex_model', 'set_next_codex_effort',
                        'cancel_pending_dispatch', 'get_monitor_text', 'manage_codex_cli_update', 'compact_codex_context','compact_dsh_context','approve_dsh_action',
-                       'control_dsh_watch','control_dsh_approvals','monitor_goal_history','monitor_subagents'}
-        required = {'open_codex_monitor', 'get_codex_state', 'get_dispatch_status', 'get_monitor_events', 'cancel_monitor_dispatch', 'delete_monitor_chat',
+                       'control_session_access','control_dsh_watch','control_dsh_approvals','monitor_goal_history','monitor_subagents'}
+        required = {'open_codex_monitor', 'open_codex_monitor_batch', 'get_codex_state', 'get_dispatch_status', 'get_monitor_events', 'cancel_monitor_dispatch', 'delete_monitor_chat',
                     'confirm_monitor_dispatch', 'continue_monitor_dispatch', 'steer_monitor_dispatch', 'reply_to_monitor_question', 'set_monitor_executor', 'set_codex_dispatch_speed',
-                    'notify_conversation','respond_to_dsh_delegation','list_codex_sessions', 'list_dsh_sessions', 'read_dsh_session', 'list_dsh_workspaces', 'manage_dsh_workspace',
+                    'notify_conversation','respond_to_dsh_delegation','list_codex_sessions', 'list_dsh_sessions', 'read_session', 'list_dsh_workspaces', 'manage_dsh_workspace',
                     'list_dsh_models', 'list_codex_models', 'check_monitor_update', 'install_monitor_update', 'dismiss_monitor_upgrade'} | panel_tools
         invalid = [name for name in names if len("mcp_antigravity-codex-monitor_monitor_" + name) > 64]
         if invalid:

@@ -1,5 +1,4 @@
 """Local confirmation, dispatch receipt preferences and panel actions."""
-import json
 import subprocess
 import sys
 
@@ -103,7 +102,7 @@ def panel_capabilities(db, owner):
     prefs = preferences(db,owner)
     live = event_followup.available(db,owner) and event_followup.requested_mode() != 'timer'
     try:
-        live = live and json.loads((routing.database().parent/'.monitor-listener.json').read_bytes()).get('dsh_alerts')==2
+        live = live and event_followup.read_listener_record().get('dsh_alerts')==2
     except (OSError,ValueError):
         live = False
     return dict(**prefs,events=live,selected=dsh_selected(db,owner))

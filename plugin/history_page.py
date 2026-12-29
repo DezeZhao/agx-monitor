@@ -3,8 +3,10 @@ from collections import Counter, OrderedDict
 from copy import deepcopy
 import hashlib
 import json
+import os
 from threading import Lock
 import time
+from typing import NamedTuple
 
 import routing
 from monitor_language import active_language
@@ -52,36 +54,40 @@ def native_rows(sessions, format_time):
 
 
 def order(row):
-    running = row["status"] == "running"
-    stamp = 0 if running else row.get("updated_ms") or 0
-    for turn in row["turns"]:
-        start = turn.get("started_ms") or 0
-        if running:
-            if turn.get("status") == "running":
-                stamp = max(stamp, start)
-            if turn.get("dsh_external_running"):
-                stamp = max(stamp, turn.get("dsh_external_started_ms") or start)
-        else:
-            stamp = max(stamp, turn.get("last_event_ms") or 0, start + (turn.get("duration_s") or 0)*1000)
-            for event in turn.get("dsh_external", ()):
-                stamp = max(stamp, event.get("updated") or event.get("time") or 0)
-    return not running, -stamp, row_key(row)
+    # Rank a merged task once, before summaries discard earlier rounds.
+    # A queue start, continuation or native wake-up changes only its activity.
+    stamp = row.get("task_created_ms")
+    if stamp is None:
+        stamps = (t.get("dispatch_created_ms", t.get("started_ms")) for t in row["turns"]
+                  if t.get("dispatch_id") or t.get("conversation_id"))
+        stamp = min((s for s in stamps if s is not None), default=None)
+    if stamp is None:
+        # Unbound local history still follows native activity.
+        stamp = row.get("updated_ms") or 0
+        for turn in row["turns"]:
+            stamp = max(stamp, turn.get("last_event_ms") or 0,
+                        (turn.get("started_ms") or 0) + (turn.get("duration_s") or 0)*1000)
+    # Unbound legacy launches may still be waiting for their first rollout.
+    # Keep them visible in bounded history alongside other live local sessions.
+    local_live = not row.get("conversation_id") and row["status"] == "running"
+    return not local_live, -stamp, row_key(row)
 
 
 def summary(row, *, minimal=False):
     """Keep row identities and live controls. Load text and logs on selection."""
     first, last = row["turns"][0], row["turns"][-1]
     fields = ("turn_id", "dispatch_id", "conversation_id", "executor", "started_ms", "started_fmt",
-              "duration_s", "status", "last_event_ms", "model", "model_display", "effort",
+              "duration_s", "status", "last_event_ms", "model", "model_display", "effort", "model_inherited",
               "workspace_kind", "receipt_policy", "session_owner", "owner_revision", "cmd_count",
               "dsh_external_running", "dsh_external_started_ms", "awaiting_user", "native_session_id",
-              "worker_running", "cancel_token", "dsh_schedule_token", "stop_state")
+              "worker_running", "cancel_token", "dsh_schedule_token", "stop_state", "activity_preview", "launch_state")
     turn = {k: last[k] for k in fields if k in last}
-    turn.update(prompt=last.get("prompt", "")[:180], final_message=last.get("final_message", "")[:180],
+    turn.update(prompt=(last.get("prompt") or "")[:180], final_message=(last.get("final_message") or "")[:180],
                 events=[], files=[])
-    data = dict(row, _order=order(row), turns=[turn], history_preview=True, turn_count=row.get("turn_count", len(row["turns"])),
+    rank = order(row)
+    data = dict(row, _order=rank, task_created_ms=-rank[1], turns=[turn], history_preview=True, turn_count=row.get("turn_count", len(row["turns"])),
                 first_started_ms=row.get("first_started_ms", first.get("started_ms")),
-                first_prompt=row.get("first_prompt", first.get("prompt", "")[:180]))
+                first_prompt=row.get("first_prompt") or (first.get("prompt") or "")[:180])
     if minimal:
         for field in ("project_key", "project_root", "dsh_workspace"):
             data.pop(field, None)
@@ -96,6 +102,7 @@ def summary(row, *, minimal=False):
 _lock = Lock()
 _catalogs = OrderedDict()
 _orders = OrderedDict()
+_live_rows = OrderedDict()
 
 
 def _remember(cache, key, value, limit):
@@ -116,31 +123,64 @@ def _digest(data):
     return hashlib.blake2s(json.dumps(data, separators=(",", ":")).encode(), digest_size=16).hexdigest()
 
 
+class GlobalSources(NamedTuple):
+    fixed: list
+    native: dict
+    quota: dict | None
+    pending: bool
+
+
 def source_stamp(files, titles, changes=None):
     """Separate DSH job updates from changes that require a fresh ownership merge."""
+    if isinstance(files, GlobalSources):
+        bindings = [(sid, t["source"], t["rollout_path"]) for sid, (t, _) in files.native.items()]
+        base = _digest([titles, files.fixed, bindings])
+        native = {sid: _digest(record) for sid, record in files.native.items()}
+        catalog = _digest([base, native])
+        if changes is not None:
+            changes.update(base=catalog if files.pending else base, native=native,
+                           catalog=catalog, quota=files.quota)
+        return _digest([catalog, files.quota])
     if changes is not None and isinstance(files, tuple) and len(files) == 7:
         minute, jobs, launches, related, external, paths, quota = files
-        # Keep identity, attempts, permissions and native sources in the invalidation
-        # key. Only a change to the timestamp of an existing DSH job is incremental.
+        # Reuse only stable bindings. Native projection revisions belong to
+        # the affected DSH session. Adding/removing a binding or issue is global.
+        native = {}
+        if isinstance(external, list) and all(isinstance(x,(list,tuple)) and len(x)==3 for x in external):
+            native = {sid:rev for sid,rev,_ in external}
+            external = [(sid,issue) for sid,_,issue in external]
         fixed, updates = [], {}
         for row in jobs:
             if row[1] == "dsh" and row[2] != "pending":
-                fixed.append((*row[:3], *row[4:]))
-                updates[row[0]] = row[3]
+                fixed.append((*row[:3], *row[4:13]))
+                updates[row[0]] = (row[3], *row[13:], native.get(row[8]) if len(row)>8 else None)
             else:
                 fixed.append(row)
-        changes.update(base=_digest([titles, minute, fixed, launches, related, external, paths]), updates=updates)
+        changes.update(base=_digest([titles, minute, fixed, launches, related, external, paths]), updates=updates,
+                       catalog=_digest([files[:-1], titles]), quota=quota)
     return _digest([files, titles])
 
 
-def _refresh(build, prior, changes, conversation):
+def _refresh(build, detail, prior, changes, conversation):
     _, directory, _, versions = prior
-    changed = [did for did, stamp in changes["updates"].items() if versions["updates"].get(did) != stamp]
+    field = "native" if "native" in changes else "updates"
+    changed = [key for key, stamp in changes[field].items() if versions[field].get(key) != stamp]
     if not 0 < len(changed) <= 8:
         return None
     # Resolve changed rows and all their siblings with the same scoped merge as
     # the initial scan. Never re-use a snapshot after a rebind or a deletion.
-    data = build(-1, "", "", conversation, "", selection=([], changed, [], 0), catalog=True)
+    if field == "native":
+        # Read all owners and rounds of the changed session, never just the
+        # currently displayed owner. New / missing groups require a full merge.
+        if len(changed) != 1 or not routing.is_identity(changed[0]):
+            return None
+        sid = changed[0]
+        data = detail(sid, "", "codex", conversation, catalog=True)
+        expected = {k for k in directory if k[0] == "codex" and k[2] == sid}
+        if {row_key(row) for row in data["sessions"]} != expected:
+            return None
+    else:
+        data = build(-1, "", "", conversation, "", selection=([], changed, [], 0), catalog=True)
     updates = {row_key(row): row for row in data.pop("sessions")}
     if not updates or any(k not in directory or row.get("display_owner") != directory[k].get("display_owner")
                           or row.get("dispatch_ids") != directory[k].get("dispatch_ids") for k, row in updates.items()):
@@ -166,19 +206,23 @@ def _database_stamp():
 
 def read(build, detail, *, stamp, conversation, deck, query, page, limit, sid="", did="",
          deck_page=0, list_revision="", anchor="", focus_executor="", focus_owner="", force=False, changes=None):
-    """Cache only summaries. Versions retain keys, never stale task contents or permissions."""
+    """Keep ordered summaries separate from versioned, conversation-scoped live rows."""
+    individual = os.environ.get("ANTIGRAVITY_MONITOR_FULL_LIVE_ROWS") == "1"
+    if individual:
+        changes = None
     query = query.strip().casefold()[:240]
     scope = (str(routing.database()), active_language(), conversation, query)
     start = _database_stamp()
-    key = (scope, stamp)
+    # Quota updates must reach the panel but do not invalidate task summaries.
+    key = (scope, changes["catalog"] if changes and stamp else stamp)
     with _lock:
         cached = None if force else _catalogs.get(key)
-    if cached is None and not query and conversation and changes and not force:
+    if cached is None and not query and changes and not force:
         with _lock:
             prior = next((v for (s, _), v in reversed(_catalogs.items())
                           if s == scope and v[3] and v[3]["base"] == changes["base"]), None)
         if prior:
-            cached = _refresh(build, prior, changes, conversation)
+            cached = _refresh(build, detail, prior, changes, conversation)
             if cached:
                 _remember(_catalogs, key, cached, 4)
     if cached is None:
@@ -194,8 +238,10 @@ def read(build, detail, *, stamp, conversation, deck, query, page, limit, sid=""
         cached = (source, directory, hits, changes)
         if stamp and len(directory) <= 5000:
             _remember(_catalogs, key, cached, 4)
-    source, directory, hits, _ = cached
+    source, directory, hits, versions = cached
     state = deepcopy(source)
+    if changes and versions is not changes:
+        state["codex_quota"] = changes["quota"]
     state["server_time_ms"] = routing.now_ms()
     if deck is None:
         deck = next((k[1] for k in directory if k[1]), "")
@@ -274,18 +320,48 @@ def read(build, detail, *, stamp, conversation, deck, query, page, limit, sid=""
     for row in state["sessions"]:
         row.pop("_order", None)
     missing = False
+    requests = {}
+    fresh = []
     for at, k in enumerate(keys):
-        if k != selected and k not in questions:
+        if k != selected and k not in questions and directory[k].get("status") != "running":
             continue
         dispatches = directory[k].get("dispatch_ids") or []
         dispatch = did if did in dispatches else questions.get(k, dispatches[-1] if dispatches else "")
-        if routing.is_identity(k[2]) and (not dispatch or routing.is_identity(dispatch)):
+        if not routing.is_identity(k[2]) or (dispatch and not routing.is_identity(dispatch)):
+            continue
+        # A pinned detail or an open question always gets fresh action tokens.
+        # Reuse a sibling only while the entire native binding and all attempts agree.
+        cache_key = None
+        if (conversation and not query and changes and "updates" in changes and not force and k[0] == "dsh"
+                and k != selected and k not in questions and dispatches
+                and all(d in changes["updates"] for d in dispatches)):
+            versions = tuple((d, changes["updates"][d]) for d in dispatches)
+            cache_key = (scope, changes["base"], k, versions)
+            with _lock:
+                hit = _live_rows.get(cache_key)
+            if hit:
+                state["sessions"][at] = deepcopy(hit)
+                continue
+        requests[k] = (at, dispatch, cache_key)
+    # The scoped merge resolves all siblings in one read. Codex retains its
+    # per-rollout hydration path, as do sessions without an explicit dispatch.
+    group = {dispatch for k, (_, dispatch, _) in requests.items() if k[0] == "dsh" and dispatch}
+    combined = {}
+    if not individual and len(group) > 1:
+        hydrated = build(-1, "", "", conversation, "", selection=([], group, [], 0), detail=True)
+        combined = {row_key(s): s for s in hydrated["sessions"]}
+    for k, (at, dispatch, cache_key) in requests.items():
+        full = combined.get(k)
+        if not full or dispatch not in full.get("dispatch_ids", ()):
             hydrated = detail(k[2], dispatch, k[0], conversation)
             full = next((s for s in hydrated["sessions"] if row_key(s) == k), None)
-            if full:
-                state["sessions"][at] = full
-            else:
-                missing = True
+        if full:
+            state["sessions"][at] = full
+            if (cache_key and full.get("dispatch_ids") == directory[k].get("dispatch_ids")
+                    and len(json.dumps(full, ensure_ascii=False)) <= 96_000):
+                fresh.append((cache_key, full))
+        else:
+            missing = True
     if not force and (missing or _database_stamp() != start):
         # A worker may have published a native ID, deleted or handed off a row
         # while the detail was loading. Discard the old projection and retry once.
@@ -294,4 +370,6 @@ def read(build, detail, *, stamp, conversation, deck, query, page, limit, sid=""
         return read(build, detail, stamp="", conversation=conversation, deck=deck, query=query, page=page,
                     limit=limit, sid=sid, did=did, deck_page=deck_page, focus_executor=focus_executor,
                     focus_owner=focus_owner, list_revision=list_revision, anchor=anchor, force=True)
+    for cache_key, full in fresh:
+        _remember(_live_rows, cache_key, deepcopy(full), 100)
     return state

@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 import uuid
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 from contextvars import ContextVar
 from dataclasses import replace
 from executables import cached_codex_version, executable as discover_executable, ready_executable as executable
@@ -46,7 +46,7 @@ Handle routine tasks directly, including coding, scripts, tests and reviews. Sta
 """
 TRANSPORT_ENV = "ANTIGRAVITY_MONITOR_CODEX_TRANSPORT"
 AUTO_READ_ENV = "ANTIGRAVITY_MONITOR_CODEX_AUTO_READ"
-SCHEMA_VERSION = 22
+SCHEMA_VERSION = 23
 
 
 def now_ms():
@@ -86,6 +86,7 @@ def dispatch_sandbox(mode):
 
 
 _worker_db = ContextVar("monitor_worker_db", default=None)
+_worker_writer = threading.RLock()
 
 
 @contextmanager
@@ -116,6 +117,15 @@ def worker_change_stamp():
 
 @contextmanager
 def connection(write=False, *, timeout=12):
+    # Avoid making sibling writers repeatedly back off in SQLite's busy handler.
+    # Other processes still arbitrate through BEGIN IMMEDIATE.
+    with _worker_writer if write and _worker_db.get() is not None else nullcontext():
+        with _connection(write, timeout) as db:
+            yield db
+
+
+@contextmanager
+def _connection(write, timeout):
     path = database()
     shared = _worker_db.get()
     reuse = shared is not None and shared[0] == path and not shared[1].in_transaction
@@ -353,6 +363,10 @@ def _ensure_schema(db):
         if "codex_auto_read" not in {row["name"] for row in db.execute("PRAGMA table_info(global_defaults)")}:
             db.execute("ALTER TABLE global_defaults ADD COLUMN codex_auto_read INTEGER NOT NULL DEFAULT 0")
         db.execute("PRAGMA user_version=22")
+    if db.execute("PRAGMA user_version").fetchone()[0] < 23:
+        import batch_dispatch
+        batch_dispatch.install(db)
+        db.execute("PRAGMA user_version=23")
     db.execute("CREATE INDEX IF NOT EXISTS job_scope ON jobs(conversation,status,created)")
     _session_indexes(db)
 
@@ -423,6 +437,10 @@ def migrate_existing_database(*, timeout=12):
 
 MODEL_POLICIES = ("inherit_only", "allow_override")
 POLICY_ENV = "ANTIGRAVITY_MONITOR_CODEX_MODEL_POLICY"
+
+
+class FirstChoiceRequired(ValueError):
+    """No executor has been selected. Only a pending first task may follow."""
 
 
 class ModelPolicyError(ValueError):
@@ -539,8 +557,10 @@ def _snapshot_barriers(db, job, plan, leases, *, reclaimed, original, access):
         if owner and owner["ready"]:
             continue
         details = json.loads(owner["details"]) if owner else {}
-        # A direct reader of an existing checkout never copies the source.
-        if row["access_mode"] == "shared" and details.get("snapshot") == "none":
+        # A direct reader or an admitted writer joining an existing tree
+        # has no source copy to finish. Other pending copies still block.
+        if details.get("snapshot") == "none" and (row["access_mode"] == "shared" or
+                (owner["attempt"] and details.get("parallel_with") and details.get("actual") == "worktree")):
             continue
         if row["conversation_id"] != job["conversation"] or not original:
             conflicts.append(dict(row, reason="source_reserved"))
@@ -558,9 +578,14 @@ def _directory_lock_required(job, access, selected, row, other, *, reclaimed):
     fixed = ("in-place", "worktree")
     # Reads inherit the chat setting even after a one-off In-place write.
     # Joining that writer must not require a write override on the review.
-    if other and (selected in fixed or (reclaimed or access == "shared") and other.get("selected") in fixed):
-        return False
     modes = (access, row["access_mode"])
+    if other:
+        peer_fixed = other.get("selected") in fixed
+        if "shared" in modes:
+            if selected in fixed or (reclaimed or access == "shared") and peer_fixed:
+                return False
+        elif selected in fixed and peer_fixed:
+            return False
     return "exclusive" in modes or ("in-place-write" in modes
            and (job["executor"] != "codex" or row["executor"] != "codex"))
 
@@ -569,11 +594,13 @@ def claim_job_resources(db, job, plan=None, *, handing_off="", parallel_write=Fa
     """Called under the job ledger's BEGIN IMMEDIATE, before any workspace mutation."""
     import dispatch_workspace as workspace
     job = dict(job)
-    clean_leases(db)
-    recover_legacy_leases(db, job["id"])
+    batch = job.get("_batch")
+    if batch is None:
+        clean_leases(db)
+        recover_legacy_leases(db, job["id"])
     if job["resume"]:
         claim_session(db, job, job["resume"], handing_off)
-    leases = list(active_leases(db, "workspace", job["id"], handing_off))
+    leases = batch.leases if batch is not None else list(active_leases(db, "workspace", job["id"], handing_off))
     access = workspace_access(job)
     busy = [row["path"] for row in leases if access == "exclusive" or row["access_mode"] == "exclusive"]
     # A checkout reserves its original project before the worker starts copying it.
@@ -641,14 +668,19 @@ def claim_job_resources(db, job, plan=None, *, handing_off="", parallel_write=Fa
         if not initial:
             workspace.check_plan(plan)
     conflicts, waits = _snapshot_barriers(db, job, plan, leases, reclaimed=reclaimed, original=original, access=access)
-    shared, related = [], []
+    shared, related, parallel_with = [], [], {}
+    managed_paths = {}
+    def managed(value):
+        if value not in managed_paths:
+            managed_paths[value] = workspace.checkout_parent(pathlib.Path(value))
+        return managed_paths[value]
     for row in leases:
         overlap = workspace.paths_overlap(path, row["path"])
         same_chat = row["conversation_id"] == job["conversation"]
         same_source = row["workspace_source"] and workspace.paths_overlap(source, row["workspace_source"])
         prior = None
         if same_source or overlap:
-            prior = db.execute("""SELECT r.details FROM workspace_runs r JOIN jobs j
+            prior = db.execute("""SELECT r.details,r.ready,r.root,r.attempt FROM workspace_runs r JOIN jobs j
                 ON j.id=r.dispatch AND j.attempt_id IS r.attempt WHERE r.dispatch=?""",
                 (row["dispatch_id"],)).fetchone()
         other = json.loads(prior[0]) if prior else {}
@@ -665,7 +697,28 @@ def claim_job_resources(db, job, plan=None, *, handing_off="", parallel_write=Fa
             continue
         # Sharing an original Git checkout for two writers still requires
         # consent. Readers never count as writers in receipts or warnings.
-        if (original and access == row["access_mode"] == "exclusive" and row["workspace_source"]
+        if (access != "shared" and row["access_mode"] != "shared"
+                and (managed(str(path)) or managed(row["path"]))):
+            # Only an existing, verified checkout may be shared. A recheck
+            # must find the exact pair admitted earlier (even after opt-out).
+            peer = row["dispatch_id"]
+            same_tree = (prior and access == row["access_mode"] == "exclusive"
+                         and str(path) == row["path"] == prior["root"] == row["workspace_checkout"]
+                         and str(source) == row["workspace_source"] and path != source
+                         and managed(str(path)) and other.get("actual") == "worktree")
+            if reclaimed:
+                allowed = bool(same_tree and (
+                    admitted.get("parallel_with", {}).get(peer) == prior["attempt"] and prior["attempt"]
+                    or other.get("parallel_with", {}).get(job["id"]) == job["attempt_id"] and job["attempt_id"]))
+            else:
+                allowed = bool(same_tree and prior["attempt"] and plan.target is None
+                               and (prior["ready"] or other.get("snapshot") == "none")
+                               and workspace.parallel_writes_enabled(db, job["conversation"])
+                               and (same_chat or workspace.parallel_writes_enabled(db, row["conversation_id"]))
+                               and workspace._linked(source, path))
+                if allowed:
+                    parallel_with[peer] = prior["attempt"]
+        elif (original and access == row["access_mode"] == "exclusive" and row["workspace_source"]
                 and row["workspace_checkout"] == row["workspace_source"]):
             allowed = cross_peer or (same_chat and prior and row["workspace_source"] == str(path)
                                      and (explicit or reclaimed and other.get("explicit_in_place")))
@@ -673,7 +726,7 @@ def claim_job_resources(db, job, plan=None, *, handing_off="", parallel_write=Fa
             allowed = not _directory_lock_required(job, access, selected, row, other, reclaimed=reclaimed)
         if not allowed:
             conflicts.append(dict(row, reason="overlapping_directory"))
-        elif access != "shared" and row["access_mode"] != "shared" and (same_chat or cross_peer):
+        elif access != "shared" and row["access_mode"] != "shared" and (same_chat or cross_peer or row["dispatch_id"] in parallel_with):
             shared.append(row["dispatch_id"])
     if conflicts:
         for blocker in conflicts:
@@ -712,6 +765,8 @@ def claim_job_resources(db, job, plan=None, *, handing_off="", parallel_write=Fa
                    snapshot=("existing" if plan.target and plan.root_identity else "commit" if plan.committed_only
                              else "working-copy" if plan.target else "none"),
                    shared_with=shared, related=related, waiting_for=[w[0] for w in waits])
+    if parallel_with:
+        details["parallel_with"] = parallel_with
     if not reclaimed or not db.execute("SELECT 1 FROM workspace_runs WHERE dispatch=? AND attempt IS ?",
                                       (job["id"], job["attempt_id"])).fetchone():
         db.execute("""INSERT OR REPLACE INTO workspace_runs(dispatch,attempt,root,details)
@@ -967,7 +1022,7 @@ def _native_resume(conversation, job_id, session, cwd, *, force=False):
     return dict(imported=True, native_origin=str(origin.resolve()), native_workdir=str(workdir.resolve()))
 
 
-def start_job(db, job_id, executor, *, retry=False, handing_off="", panel_receipt=None, panel_workspace=None):
+def check_launch_runtime():
     import updates
     status = updates.monitor.runtime_state()
     if status.get("runtime_error") in ("recovering", "conflict"):
@@ -978,6 +1033,11 @@ def start_job(db, job_id, executor, *, retry=False, handing_off="", panel_receip
         raise ValueError(localize("Monitor 无法读取运行文件，已暂停新派单。请检查安装目录后重试。"))
     if status["reload_required"]:
         raise ValueError(localize("Monitor 已更新，请重新加载 Monitor MCP 后用原派单编号重试。"))
+
+def start_job(db, job_id, executor, *, retry=False, handing_off="", panel_receipt=None,
+              panel_workspace=None, batch=None):
+    if batch is None:
+        check_launch_runtime()
     job = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
     policy, panel_model, effort, speed = conversation_settings(db, job["conversation"])
     options = dsh_options.freeze(db, job, executor, retry) or {}
@@ -1033,6 +1093,10 @@ def start_job(db, job_id, executor, *, retry=False, handing_off="", panel_receip
         launch["mode"] = "read-only"
         if previous_plan and previous_plan.target and previous_plan.resume_source != previous_plan.directory:
             previous_plan = None
+    if batch is not None:
+        if executor != "dsh" or options.get("mode") == "goal" or retry or job["resume"]:
+            raise ValueError("Batch requires independent normal DSH tasks.")
+        launch["_batch"] = batch
     launch["workspace_mode"] = workspace.select_mode(db, launch, confirmed=panel_workspace)
     if verified:
         launch["cwd"] = verified
@@ -1049,6 +1113,11 @@ def start_job(db, job_id, executor, *, retry=False, handing_off="", panel_receip
             launch["preserve_workdir"] = True
     plan = claim_job_resources(db, launch,
                                previous_plan, handing_off=handing_off, parallel_write=True)
+    if batch is not None:
+        trace = {**routing_trace, "batch_launch": "queued", "batch_profile": batch.profile,
+                 "workspace_plan": plan.record()}
+        db.execute("UPDATE jobs SET started=NULL,trace=? WHERE id=?", (json.dumps(trace), job_id))
+        return
     # Snapshot Codex preferences for this attempt before the worker waits for the commit.
     worker_env = codex_environment()
     if executor == "codex":
@@ -1070,7 +1139,9 @@ def start_job(db, job_id, executor, *, retry=False, handing_off="", panel_receip
     trace = {**routing_trace, "launch_pid": worker.pid, "workspace_plan": plan.record()}
     if handing_off:
         trace["wait_for_parent"] = handing_off
-    db.execute("UPDATE jobs SET trace=? WHERE id=?", (json.dumps(trace), job_id))
+    # Remember exec for this attempt even if the global setting changes while it runs.
+    kind = "codex_exec" if executor == "codex" and worker_env[TRANSPORT_ENV] == "exec" else None
+    db.execute("UPDATE jobs SET trace=?,transport_kind=? WHERE id=?", (json.dumps(trace), kind, job_id))
 
 
 def lineage_columns(version):
@@ -1080,7 +1151,7 @@ def lineage_columns(version):
 def workspace_details(db, job_id):
     if not db or not db.execute("SELECT 1 FROM sqlite_master WHERE name='workspace_runs'").fetchone():
         return None
-    row = db.execute("""SELECT details,ready,j.status,j.conversation FROM workspace_runs r JOIN jobs j
+    row = db.execute("""SELECT details,ready,j.status,j.conversation,j.workspace_checkout FROM workspace_runs r JOIN jobs j
           ON j.id=r.dispatch AND j.attempt_id IS r.attempt WHERE dispatch=?""", (job_id,)).fetchone()
     if row:
         data = dict(json.loads(row[0]), ready=bool(row[1]))
@@ -1094,16 +1165,18 @@ def workspace_details(db, job_id):
                 LEFT JOIN workspace_runs r ON r.dispatch=j.id AND r.attempt IS j.attempt_id
                 WHERE l.kind='workspace' AND j.status='running' AND (j.conversation=? OR ?)
                 AND j.id!=? ORDER BY l.acquired,j.id""",
-                (row["conversation"],bool(data.get("cross_chat_in_place")),job_id)).fetchall()
+                (row["conversation"],bool(data.get("cross_chat_in_place") or data["actual"] == "worktree"),job_id)).fetchall()
             data["active"] = []
             for peer in peers:
                 foreign = peer["conversation"] != row["conversation"]
-                if foreign and not (peer["sharing"] and peer["identity"] == data.get("source_identity")):
+                same_tree = (data["actual"] == "worktree" and peer["access_mode"] == "exclusive"
+                             and row["workspace_checkout"] == peer["workspace_checkout"])
+                if foreign and not same_tree and not (peer["sharing"] and peer["identity"] == data.get("source_identity")):
                     continue
                 if (not peer["workspace_checkout"] or not peer["workspace_source"] or
                         pathlib.Path(peer["workspace_source"]) != pathlib.Path(data["source"])):
                     continue
-                shared = (data["actual"] == "in-place" and peer["access_mode"] != "shared" and
+                shared = same_tree or (data["actual"] == "in-place" and peer["access_mode"] != "shared" and
                           pathlib.Path(peer["workspace_checkout"]) == pathlib.Path(data["source"]))
                 if foreign and not shared:
                     continue
@@ -1111,6 +1184,7 @@ def workspace_details(db, job_id):
                     conversation_id=peer["conversation"],directory=peer["directory"] or peer["workspace_checkout"],
                     shared=shared))
         data.pop("source_identity", None)
+        data.pop("parallel_with", None)
         return data
 
 
@@ -2051,7 +2125,7 @@ def failed_before_launch(raw_trace):
     return message.startswith("Command '['git', '-C', ") and "'worktree', 'add', '--detach'" in message
 
 
-def prepare(conversation, job_id, prompt, cwd, mode=None, effort="medium", resume="", codex_speed=None, codex_model=None, *, followup_mode="", dsh_model=None, dsh_allow_subagents=None, workspace_mode=None, dsh_mode=None, goal_rounds=None, report_minutes=None, dsh_agent=None, dsh_permission=None, alerts=None, ownership=None, expected_owner_revision=None, origin="agent"):
+def prepare(conversation, job_id, prompt, cwd, mode=None, effort="medium", resume="", codex_speed=None, codex_model=None, *, followup_mode="", dsh_model=None, dsh_allow_subagents=None, workspace_mode=None, dsh_mode=None, goal_rounds=None, report_minutes=None, dsh_agent=None, dsh_permission=None, alerts=None, ownership=None, expected_owner_revision=None, origin="agent", _batch=None):
     import event_followup
     identity(conversation)
     identity(job_id)
@@ -2113,11 +2187,14 @@ def prepare(conversation, job_id, prompt, cwd, mode=None, effort="medium", resum
         elif not resumed_executor and ownership is not None:
             raise ValueError("Unknown native session type")
     # Version probes can start external programs. They must not hold the job ledger's write lock.
-    available = [key for key in EXECUTORS if executable(key)]
-    unhealthy = {key for key in EXECUTORS if key not in available and discover_executable(key)}
-    reap_interrupted()
-    event_followup.wait_for_start(conversation, job_id, followup_mode)
-    with launch_transaction(job_id) as db:
+    if _batch is None:
+        available = [key for key in EXECUTORS if executable(key)]
+        unhealthy = {key for key in EXECUTORS if key not in available and discover_executable(key)}
+        reap_interrupted()
+        event_followup.wait_for_start(conversation, job_id, followup_mode)
+    else:
+        available = _batch.available
+    with (launch_transaction(job_id) if _batch is None else nullcontext(_batch.db)) as db:
         if event_followup.legacy_table(db):
             # The current server makes its own decision below, including explicit timers.
             db.execute("DELETE FROM event_upgrade_calls WHERE owner=? AND dispatch=? AND submitted=0", (conversation, job_id))
@@ -2147,6 +2224,8 @@ def prepare(conversation, job_id, prompt, cwd, mode=None, effort="medium", resum
                     mode = prior["mode"]
         spec = (conversation, prompt, cwd, mode, effort, resume, codex_model, dsh_model, dsh_allow_flag, ws_mode)
         if old:
+            if _batch is not None:
+                raise ValueError("Dispatch ID already in use")
             dsh_alerts.replay(db, job_id, alerts)
             frozen = db.execute("SELECT request FROM dsh_tasks WHERE id=?", (job_id,)).fetchone()
             if not _matches_dsh_request(frozen, options):
@@ -2156,7 +2235,8 @@ def prepare(conversation, job_id, prompt, cwd, mode=None, effort="medium", resum
                              codex_speed is not None and old["requested_speed"] != codex_speed)
             if old["parent_dispatch_id"] or tuple(old[:len(spec)]) != spec or speed_changed:
                 raise ValueError(localize("该派单 ID 已用于其他任务；提交新一轮时请生成新的 dispatch_id"))
-            if old["status"] == "failed" and failed_before_launch(old["trace"]):
+            if (old["status"] == "failed" and failed_before_launch(old["trace"])
+                    and not json.loads(old["trace"]).get("batch_launch")):
                 if old["executor"] not in available:
                     raise ValueError(localize("未找到 {0} 命令，请重试检测或改选执行器", old['executor']))
                 start_job(db, job_id, old["executor"], retry=True)
@@ -2181,12 +2261,21 @@ def prepare(conversation, job_id, prompt, cwd, mode=None, effort="medium", resum
             dsh_alerts.bind(db, conversation, job_id, alerts, followup_mode=followup_mode)
         if not old:
             session_routes.follow(db,job_id,session_route)
+        if _batch is not None:
+            _batch.reserve(conversation, job_id, mode, ws_mode, cwd)
+            return
         if session_route and (evidence or initiator != conversation or origin == "panel"):
             if resumed_executor not in available:
                 raise ValueError(localize("未找到 {0} 命令，请重试检测或改选执行器",resumed_executor))
             start_job(db, job_id, resumed_executor)
             return _dispatch_receipt(db,conversation,job_id,replayed=False)
         request = executor_request(db, conversation)
+        # An explicit first choice in Ask mode is a preference, not permission
+        # to launch. Never fall through to the only installed executor if a
+        # requested CLI vanishes between the two MCP calls.
+        needs_choice = bool(request and not request[1] and request[0] in available
+                            and not resume and conversation_default_executor(db, conversation) == "ask"
+                            and not has_dispatched(db, conversation))
         if (not resume and ws_mode == "in-place" and mode == "write"
                 and conversation_workspace_mode(db, conversation) == "worktree"):
             # A model cannot quietly override a user's isolated checkout setting.
@@ -2194,13 +2283,13 @@ def prepare(conversation, job_id, prompt, cwd, mode=None, effort="medium", resum
             import dispatch_workspace as workspace
             selected = request[0] if request else effective_executor(previous_executor(db, conversation),
                                               available, conversation_default_executor(db, conversation))
-            capped = selected == "dsh" and (dsh_permission == "read-only" or
+            capped = not needs_choice and selected == "dsh" and (dsh_permission == "read-only" or
                        dsh_options.preferences(db, conversation).get("permission") == "read-only")
-            if (not capped and available and (not request or request[1])
+            if (not capped and available and (not request or request[1] or needs_choice)
                     and (not cwd or workspace.git_root(pathlib.Path(cwd), writing=True))):
                 db.execute("UPDATE jobs SET trace=json_set(trace,'$.workspace_exception',1) WHERE id=?", (job_id,))
                 return _dispatch_receipt(db, conversation, job_id, replayed=old is not None)
-        if request:
+        if request and not needs_choice:
             target, confirmed = request
             if not confirmed:
                 raise ValueError(localize("切换到 {0} 失败，已暂停新派单。请重新选择执行器。", target))
@@ -2218,7 +2307,7 @@ def prepare(conversation, job_id, prompt, cwd, mode=None, effort="medium", resum
             if codex_model and POLICY_ENV in os.environ:
                 require_override(conversation_settings(db, conversation)[0])
             return _dispatch_receipt(db, conversation, job_id, replayed=True)
-        effective = effective_executor(route, available, conversation_default_executor(db, conversation))
+        effective = None if needs_choice else effective_executor(route, available, conversation_default_executor(db, conversation))
         # In Ask mode the panel is the only way to choose the first executor.
         # Keep the policy on the pending job. check_start revalidates DSH and Sidecar.
         if effective and effective == route:
@@ -2234,7 +2323,7 @@ def prepare(conversation, job_id, prompt, cwd, mode=None, effort="medium", resum
 
 def has_dispatched(db, conversation):
     if db is not None:
-        if db.execute("SELECT 1 FROM jobs WHERE conversation=? AND started IS NOT NULL LIMIT 1", (conversation,)).fetchone():
+        if db.execute("SELECT 1 FROM jobs WHERE conversation=? AND (started IS NOT NULL OR json_extract(trace,'$.batch_launch') IS NOT NULL) LIMIT 1", (conversation,)).fetchone():
             return True
         # A confirmed deletion may have removed the last run that proved this route.
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='retained_route_owners'").fetchone():
@@ -2288,6 +2377,13 @@ def record_stop_request(db, job_id, source):
     db.execute("""INSERT INTO monitor_stop_requests SELECT ?,id,attempt_id,conversation,?,?,
         CASE WHEN status IN ('aborted','completed','failed') THEN status END FROM jobs
         WHERE id=? AND cancel_requested=1""", (uuid.uuid4().hex, source, now_ms(), job_id))
+    if db.execute("PRAGMA user_version").fetchone()[0] >= 23:
+        row = db.execute("""SELECT b.attempt,b.ticket FROM dispatch_batch_items b JOIN jobs j
+            ON b.did=j.id AND b.attempt=j.attempt_id WHERE j.id=? AND j.cancel_requested=1
+            AND b.phase IN ('queued','starting')""", (job_id,)).fetchone()
+        if row:
+            import batch_dispatch
+            batch_dispatch.cancel_reserved(db, job_id, *row)
 
 
 def cancel_pending(conversation, job_id, *, reason="", source="tool"):
@@ -2347,6 +2443,7 @@ def choose(conversation, executor, job_id="", *, codex_speed=None, conversation_
             dsh_receipts.confirm(f"本单 DSH 回执 / This dispatch only\n{conversation}\n{job_id}\n{panel_receipt}")
     available = executable(executor)
     reap_interrupted()
+    first_choice = False
     with launch_transaction(job_id) as db:
         if job_id:
             job = db.execute("SELECT status,executor FROM jobs WHERE conversation=? AND id=?",
@@ -2361,8 +2458,7 @@ def choose(conversation, executor, job_id="", *, codex_speed=None, conversation_
             raise ValueError(localize("请在待派任务上选择执行器"))
         elif not has_dispatched(db, conversation):
             snapshot_model_settings(db, conversation)
-            if conversation_default_executor(db, conversation) == "ask":
-                raise ValueError(localize("首次派单时，请在弹窗中选择执行器"))
+            first_choice = conversation_default_executor(db, conversation) == "ask"
         if job_id:
             if not available:
                 raise ValueError(localize("未找到 {0} 命令，请安装后重试检测", executor))
@@ -2375,15 +2471,16 @@ def choose(conversation, executor, job_id="", *, codex_speed=None, conversation_
                 if not confirmed or tuple(current) != confirmed or conversation_workspace_mode(db, conversation) != "worktree":
                     raise ValueError(localize("请刷新面板，重新确认这笔任务的工作目录。"))
             start_selected(db, conversation, executor, job_id, panel_receipt=panel_receipt, panel_workspace=panel_workspace)
-            if panel_workspace is not None:
-                db.execute("DELETE FROM executor_requests WHERE conversation=?", (conversation,))
+            db.execute("DELETE FROM executor_requests WHERE conversation=?", (conversation,))
             return _dispatch_receipt(db, conversation, job_id, replayed=False)
-        # Commit a failed switch before reporting it. A caller ignoring the
-        # error must not send its next task to the previous or default executor.
+        # Commit before reporting a failed switch or a required panel choice.
+        # Neither grants permission to start on the default executor.
         db.execute("INSERT OR REPLACE INTO executor_requests VALUES (?,?,?)",
-                   (conversation, executor, int(bool(available))))
+                   (conversation, executor, int(bool(available) and not first_choice)))
     if not available:
         raise ValueError(localize("切换到 {0} 失败，已暂停新派单。请重新选择执行器。", executor))
+    if first_choice:
+        raise FirstChoiceRequired(localize("首次派单时，请在弹窗中选择执行器"))
 
 
 def set_speed(conversation, speed, job_id=""):
@@ -2438,7 +2535,12 @@ def save_new_chat_models(executor, *, policy=None, model=None, effort=None, allo
     _save_model_settings(executor, None, policy, model, effort, allow_subagents=allow_subagents, speed=speed)
 
 
-def save_workspace_mode(conversation, workspace_mode, *, external=None, migrate=""):
+def save_workspace_mode(conversation, workspace_mode, *, external=None, migrate="", parallel_writes=None):
+    if parallel_writes is not None:
+        import dispatch_workspace as workspace
+        if external is not None or migrate:
+            raise ValueError(localize("请刷新面板，重新确认这笔任务的工作目录。"))
+        return workspace.configure_parallel_writes(conversation, workspace_mode, parallel_writes)
     if external is not None or migrate:
         import dispatch_workspace as workspace
         return workspace.configure_external(conversation, workspace_mode, external, migrate)
@@ -2685,7 +2787,9 @@ def reap_interrupted(conversation=""):
     for row in active:
         trace = json.loads(row["trace"])
         pid = trace.get("worker") or trace.get("launch_pid")
-        if pid and not worker_alive(pid):
+        if trace.get("batch_launch") in ("queued", "starting"):
+            continue  # Until claimed the coordinator owns launch and cancellation.
+        if pid and (trace.get("worker_exited") or not worker_alive(pid)):
             outcome = "aborted"
             if trace.get("dsh_host") and trace.get("sending_prompt") and row["attempt_id"]:
                 import dsh_control
@@ -2803,6 +2907,8 @@ def turn_worker_fields(row, trace):
     fields = {}
     if row["status"] == "running":
         fields["worker_running"] = True
+        if trace.get("batch_launch"):
+            fields["launch_state"] = trace["batch_launch"]
         if "attempt_id" in row.keys() and row["attempt_id"]:
             fields["cancel_token"] = row["attempt_id"]
     if row["executor"] == "dsh":
@@ -2867,7 +2973,7 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
         ids = {did for s in sessions for did in s.get("dispatch_ids", [])}
         lookup = ids | {value for value in requested if value}
         # Withdrawn pending jobs retain their idempotency receipt but never had a run.
-        where = "status!='pending' AND started IS NOT NULL" + (" AND conversation=?" if conversation else "")
+        where = "status!='pending' AND (started IS NOT NULL OR json_extract(trace,'$.batch_launch') IS NOT NULL)" + (" AND conversation=?" if conversation else "")
         params = (conversation,) if conversation else ()
         version = db.execute("PRAGMA user_version").fetchone()[0]
         columns = "*"
@@ -2888,7 +2994,7 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
             if version >= 6:
                 columns += ",attempt_id,ended_ms"
             if version >= 9:
-                columns += ",native_session_id,native_turn_id"
+                columns += ",native_session_id,native_turn_id,transport_kind"
             if version >= 16:
                 columns += ",context_action"
             if version >= 18:
@@ -2923,10 +3029,17 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
         if version >= 9 and limit > 0 and len(rows) >= limit:
             present = {r["native_session_id"] for r in rows.values() if r["executor"] == "dsh"}
             lookup.update(dsh_context.recent_sessions(conversation,limit) - present)
-        for did in (lookup - rows.keys() if limit >= 0 else ()):
+        # A first all-history page may need a whole deck of active jobs.
+        # Resolve the page in one scan rather than scanning the JSON session
+        # bindings separately for each dispatch. Stay below 999 SQL parameters.
+        missing_ids = list(lookup - rows.keys()) if limit >= 0 else []
+        for start in range(0, len(missing_ids), 200):
+            batch = missing_ids[start:start+200]
+            slots = ",".join("?" for _ in batch)
+            match = dsh_match.replace("=?", " IN (" + slots + ")")
             matches = db.execute(
-                f"SELECT {columns} FROM jobs WHERE {where} AND (id=? OR (executor='dsh' AND {dsh_match}))",
-                (*params, did, *((did,) * dsh_match_arg_count)),
+                f"SELECT {columns} FROM jobs WHERE {where} AND (id IN ({slots}) OR (executor='dsh' AND {match}))",
+                (*params, *(batch * (1 + dsh_match_arg_count))),
             ).fetchall()
             for row in matches:
                 rows.setdefault(row["id"], row)
@@ -2995,11 +3108,18 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
                 slots = ",".join("?" for _ in batch)
                 policies.update(db.execute(f"""SELECT dispatch,policy FROM monitor_receipt_policy
                     WHERE dispatch IN ({slots}) AND policy IN ('normal','silent')""", batch))
-        children, workspaces = {}, set()
+        children, workspaces, panel_steers = {}, set(), {}
         dispatches = [] if catalog else list(rows)
         for start in range(0, len(dispatches), 300):
             batch = dispatches[start:start+300]
             slots = ",".join("?" for _ in batch)
+            if "dispatch_steers" in tables:
+                # Return only the most recent panel receipt per attempt, never message text or raw errors.
+                for did, attempt, key, status in db.execute(f"""SELECT dispatch_id,attempt_id,steer_id,state
+                    FROM dispatch_steers WHERE rowid IN (
+                        SELECT max(rowid) FROM dispatch_steers WHERE origin='panel' AND dispatch_id IN ({slots})
+                        GROUP BY dispatch_id,attempt_id)""", batch):
+                    panel_steers[did, attempt] = dict(steer_id=key, delivery_state="accepted" if status == "claimed" else status)
             if "dispatch_children" in tables:
                 children.update(db.execute(f"""SELECT dispatch,count(*) FROM dispatch_children
                     WHERE dispatch IN ({slots}) GROUP BY dispatch""", batch))
@@ -3009,7 +3129,7 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
         for did, row in rows.items():
             native = row["native_session_id"] if version >= 9 else None
             sid = continuation_session(row["executor"], traces[did], native, row["resume"])
-            fields = dict(followup_mode=row["followup_mode"], parent_dispatch_id=row["parent_dispatch_id"] if "parent_dispatch_id" in row.keys() else None,
+            fields = dict(dispatch_created_ms=row["created"], followup_mode=row["followup_mode"], parent_dispatch_id=row["parent_dispatch_id"] if "parent_dispatch_id" in row.keys() else None,
                           origin=row["origin"] if "origin" in row.keys() else "agent", can_continue=False,
                           native_session_id=sid)
             if did in policies:
@@ -3024,14 +3144,19 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
                 if key not in recipients:
                     recipients[key] = session_routes.current(db,*key)
                 fields["session_owner"],fields["owner_revision"] = recipients[key]
-            if did in workspaces and (details := workspace_details(db, did)):
+            if not catalog and did in workspaces and (details := workspace_details(db, did)):
                 fields["workspace"] = details
             if traces[did].get("goal"):
                 fields.update(goal=traces[did]["goal"], goal_attempt=row["attempt_id"])
             if did in previews:
                 continuation[did] = dict(fields, history_preview=True)
                 continue
-            fields.update(interaction_snapshot(db, did, row["attempt_id"] if version >= 6 else "", version))
+            attempt = row["attempt_id"] if version >= 6 else ""
+            fields.update(interaction_snapshot(db, did, attempt, version))
+            if (did, attempt or "") in panel_steers:
+                fields["panel_steer"] = panel_steers[did, attempt or ""]
+            if row["executor"] == "codex" and "transport_kind" in row.keys() and row["transport_kind"]:
+                fields["transport_kind"] = row["transport_kind"]
             continuation[did] = fields
             if row["executor"] == "codex" and native and sid and row["native_turn_id"]:
                 codex_context.action_fields(fields, row, traces[did], now_ms())
@@ -3113,11 +3238,11 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
         trace = traces[row["id"]]
         cwd = trace.get("workdir") or (trace.get("workspace_plan") or {}).get("directory") or row["cwd"]
         project_key, project_root, project, _ = repo_identity(cwd)
-        started, updated, status = row["started"], row["updated"], row["status"]
+        started, updated, status = row["started"] or row["created"], row["updated"], row["status"]
         events = trace.get("events", [])
         turn = dict(turn_id=did, dispatch_id=did, conversation_id=row["conversation"], executor=row["executor"],
                     native_session_id=trace.get("session_id") or "", model="", effort=row["effort"] if row["executor"] == "codex" else "",
-                    cwd=cwd, workspace_kind=_turn_workspace_kind(row, trace), prompt=row["prompt"], final_message=trace.get("final_message", ""), status=status,
+                    cwd=cwd, workspace_kind=_turn_workspace_kind(row, trace), prompt=row["prompt"], final_message=trace.get("final_message") or "", status=status,
                     started_ms=started, started_fmt=format_time(started), ended_fmt="",
                     last_event_ms=trace.get("last_event_ms"), duration_s=None,
                     events=events, files=trace.get("files", []), cmd_count=sum(e["kind"] == "command" and e.get("is_shell", True) for e in events), tokens=trace.get("tokens"))
@@ -3131,7 +3256,7 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
         turn.update(continuation[did])
         if catalog and not search:
             # Never scan every transcript for the dispatcher badge of an unopened turn.
-            turn.update({k: trace[k] for k in ("model", "model_display", "effort") if trace.get(k)})
+            turn.update({k: trace[k] for k in ("model", "model_display", "effort", "model_inherited") if trace.get(k)})
         else:
             turn.update(run_models.labels(row, trace))
         dsh_sid = continuation[did]["native_session_id"] if row["executor"] == "dsh" else ""
@@ -3142,9 +3267,12 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
                              cwd=cwd, project=project, project_root=project_root, project_key=project_key,
                              model=turn["model"], effort=turn["effort"], updated_ms=started if status == "running" else updated,
                              updated_fmt=format_time(updated), status=status, turns=[turn], tokens_used=0))
+    # Multi-row detail hydration needs the same committed projections as
+    # the catalog. Request ownership and pending/removed fallback stay in live().
+    heads = dsh_context.catalog_heads(sid for _, sid in dsh_groups) if len(dsh_groups) > 1 else None
     for (_, sid), group in dsh_groups.items():
         group.sort(key=lambda item: (item[1]["started"] or 0, item[1]["created"] or 0, item[0]))
-        dsh_context.merge(group,sid,traces)
+        dsh_context.merge(group, sid, traces, heads=heads)
         last_did, last_row, last_turn = group[-1]
         status = "running" if any(turn["status"] == "running" or turn.get("dsh_external_running")
                                   for _, _, turn in group) else last_turn["status"]

@@ -1,18 +1,42 @@
 # 更新日志 / Changelog
 
-[v2.8.14](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.14) | [v2.8.13](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.13) | [v2.8.12](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.12) | [v2.8.11](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.11) | [历史版本 / Earlier releases](https://github.com/Lyl101010/antigravity-codex-monitor/releases)
+[v2.8.15](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.15) | [v2.8.14](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.14) | [v2.8.13](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.13) | [v2.8.12](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.12) | [v2.8.11](https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v2.8.11) | [历史版本 / Earlier releases](https://github.com/Lyl101010/antigravity-codex-monitor/releases)
 
-## v2.8.15（未发布 / Unreleased）
+## v2.8.15
+
+[#137](https://github.com/Lyl101010/antigravity-codex-monitor/issues/137) 缩短派单和续接工具的说明，省去输入结构中重复的自动标题。保留全部参数、默认值与运行时校验。根据桌面宿主实测更新工具用量估算。
+
+Dispatch and continuation use shorter descriptions and omit redundant input titles. All parameters, defaults and runtime checks are preserved. Tool estimates reflect measurements from the desktop host.
+
+在“首次询问”模式下，指定可用执行器后会提示提交一笔任务并等待面板确认。如果指定的执行器不可用，即使模型继续提交，也不会自动派给另一个执行器。
+
+In Ask mode, requesting an available executor now prompts the model to submit a single task for panel confirmation. If that executor is unavailable, a subsequent submission cannot silently run on the other executor.
+
+修复长会话或多个不可读来源使 `read_session` 重复翻页的问题。面板在极小的响应上限下会省略空白的可选字段，保留任务操作、模型和工作目录。
+
+Session queries now finish paging through long histories and unavailable sources. Under very small response limits, the panel can omit empty optional fields while keeping task controls, model information and workspace paths.
+
+[#133](https://github.com/Lyl101010/antigravity-codex-monitor/issues/133) 感谢 [@Henghada](https://github.com/Henghada) 提议统一查询。反重力、Codex 和 DSH 可用 `read_session` 读取可见消息和工具错误，逐会话续读。主聊天和派单的授权可分别撤销。`include_thinking=true` 仅查询公开的思考摘要，缺少摘要时明确标注。
+
+Thanks to [@Henghada](https://github.com/Henghada) for proposing a shared read-only session tool. Antigravity, Codex and DSH can inspect messages and tool errors with per-session cursors. Host and worker permissions are independent. `include_thinking=true` requests public summaries and reports their availability per session.
+
+[#136](https://github.com/Lyl101010/antigravity-codex-monitor/issues/136) 支持同一聊天批量派发 DSH 普通新任务，逐笔登记、限流启动和核对回执。单笔回执不再重复加载整个面板。并行任务卡片保留最新动态，长日志按需查看。
+
+DSH batches return per-task receipts and launch in bounded groups. Single submissions skip the dashboard scan. Parallel cards retain their latest activity when long logs are paged.
+
+修复缺少宿主工具缓存时的首次派单、弹窗标题错位、并行任务活动丢失和翻页失败后跳页。托管工作树默认只允许一个写任务。当前工作区的高级设置可允许不同会话写入同一个已有工作树。只读评审直接读取工作树现有文件。精简回执核对当前任务的执行批次和版本，旧文件被占用时可回退到标准回执。
+
+Fixed first dispatches without a host cache, dialog titles, missing activity on parallel tasks and page jumps after failed requests. A managed worktree defaults to one writer. The advanced workspace setting lets distinct sessions share an existing checkout. Reviews read existing files without modifying the checkout. Brief receipts now check both the attempt and revision and fall back to standard receipts when older files are locked.
 
 [#119](https://github.com/Lyl101010/antigravity-codex-monitor/issues/119) [@gxxc](https://github.com/gxxc) 在 [#132](https://github.com/Lyl101010/antigravity-codex-monitor/pull/132) 贡献了实验性的精简终态回执，默认关闭。在 `CODEX_HOME` 下创建内容为 `1` 的 `monitor-brief.flag` 可开启。环境变量 `ANTIGRAVITY_MONITOR_BRIEF_RECEIPT` 优先，仅 `1`、`true`、`on`、`yes` 开启。写入任务超过 2300 字符、只读任务超过 4000 字符时保留首尾并另存全文。有待答问题或全文保存失败时沿用标准回执。
 
 Thanks to [@gxxc](https://github.com/gxxc) for the opt-in brief terminal receipts in [#132](https://github.com/Lyl101010/antigravity-codex-monitor/pull/132). To enable them, write `1` to `monitor-brief.flag` in `CODEX_HOME`. The environment variable `ANTIGRAVITY_MONITOR_BRIEF_RECEIPT` takes precedence. Only `1`, `true`, `on` and `yes` enable the feature. Write replies over 2,300 characters and read-only replies over 4,000 use excerpts with a separate full file. Open questions or a failed full save use the standard receipt.
 
-[#127](https://github.com/Lyl101010/antigravity-codex-monitor/issues/127) 默认仅预加载派单和续接，其余 14 项按需加载。升级时迁移 v2.8.13 和 v2.8.14 的旧默认配置，支持保留和撤销。如果工具从宿主清单消失，可通过面板或安装包检查加载设置，用 `doctor --host` 核对裁剪情况。
+[#127](https://github.com/Lyl101010/antigravity-codex-monitor/issues/127) 默认仅预加载派单和续接，其余 15 项按需加载。升级时迁移 v2.8.13 和 v2.8.14 的旧默认配置，支持保留和撤销。如果工具从宿主清单消失，可通过面板或安装包检查加载设置，用 `doctor --host` 核对裁剪情况。
 
 [#120](https://github.com/Lyl101010/antigravity-codex-monitor/issues/120) 按需调用首次传对象，兼容已到达钩子的历史文本。拒绝混用外壳和未知字段，保留原聊天绑定与授权检查。宿主可能在调用钩子前拒绝字符串，遇到投递结果不明时先核对原回执。
 
-[#128](https://github.com/Lyl101010/antigravity-codex-monitor/issues/128) 运行任务按最新一轮开始时间排序。长派单单击展开，全文原位替换预览。DSH 按每轮实际记录显示回执策略。
+[#128](https://github.com/Lyl101010/antigravity-codex-monitor/issues/128) 新派单置顶，续派、定时唤醒及完成时保留原顺序。长派单单击展开，全文原位替换预览。DSH 按每轮实际记录显示回执策略。
 
 [#129](https://github.com/Lyl101010/antigravity-codex-monitor/issues/129) 卡片、侧栏与弹窗共享本对话页码和总数，选中页外任务时仍保留整页。历史和搜索单独计数。翻页复用按会话合并的摘要，选中时再加载详情。
 
@@ -22,9 +46,9 @@ Thanks to [@gxxc](https://github.com/gxxc) for the opt-in brief terminal receipt
 
 Dispatch and continuation now publish nine optional string enums directly and retain server-side validation. In-place and Worktree allow parallel reads and writes across chats and executors, including in plain folders. Once all snapshots are ready, other chats can write to the source directory while worktree jobs continue. Auto still isolates busy Git projects. Native sessions and worktree snapshots keep their existing protections.
 
-Running tasks now follow the start time of the latest round. A single click replaces the request preview with the full text. DSH labels reflect the stored receipt policy for each round. Chat cards, the sidebar and the picker share the same total and page. History and search counts stay independent. Paging reuses session summaries and fetches the selected log separately.
+New tasks appear first. Continuing, waking or completing a task preserves its position. A single click replaces the request preview with the full text. DSH labels reflect the stored receipt policy for each round. Chat cards, the sidebar and the picker share the same total and page. History and search counts stay independent. Paging reuses session summaries and fetches the selected log separately.
 
-Only submit and continue preload by default. The other 14 tools use object input on demand. Existing stock all-preloaded settings can be kept or restored. The panel and installer provide loading checks and recovery instructions. The hook accepts legacy text when delivered, and both routes validate fields before dispatch. A host can reject strings before invoking the hook.
+Only submit and continue preload by default. The other 15 tools use object input on demand. Existing stock all-preloaded settings can be kept or restored. The panel and installer provide loading checks and recovery instructions. The hook accepts legacy text when delivered, and both routes validate fields before dispatch. A host can reject strings before invoking the hook.
 
 ## v2.8.14
 

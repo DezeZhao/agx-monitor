@@ -69,13 +69,22 @@ def edit_event(events, index):
 
 def save(job, trace, status="running", *, native_session=None):
     events = trace.get("events")
+    if isinstance(events, EventJournal) and (events.changed or events.saved_length != len(events)):
+        # In-place progress updates can share a sequence number and a millisecond.
+        trace["activity_revision"] = trace.get("activity_revision", 0) + 1
     data = {k: v for k, v in trace.items() if k not in ("_text_question", "_ack_forwarded", "_report_due")}
     attempt = job["attempt_id"]
     stamp = routing.now_ms()
+    if "batch_launch" in data:
+        if trace.get("prompt_received"):
+            data["batch_accepted_ms"] = trace.setdefault("batch_accepted_ms", stamp)
+        data["batch_launch"] = "accepted" if trace.get("prompt_received") else "worker"
     unresolved = (status != "running" and trace.get("dsh_stop") in
                   ("unknown", "offline", "stopping", "unsupported"))
     if unresolved:
         status = "running"  # Keep session and workspace leases until reconciled.
+    if "batch_launch" in data and status != "running":
+        data["batch_launch"] = status
     compact = None
     if isinstance(events, EventJournal):
         data = {k: v for k, v in data.items() if k not in ("events", "pending_files", "files")}
@@ -394,11 +403,15 @@ def run_dsh(job, trace, diagnostics, control=None):
             return "aborted"
         bridged = bool(trace.get("dsh_host"))
         watcher = nullcontext(threading.Event()) if bridged else None
-        with subprocess.Popen(dsh_control.command(args, flag), stdin=task, stdout=subprocess.PIPE, stderr=diagnostics, cwd=cwd,
-                              env=env, start_new_session=os.name != "nt",
-                              encoding="utf-8", errors="replace",
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)) as child, (watcher or dsh_control.watch(child, flag)) as stopped:
-            lines = stdout_queue(child.stdout)
+        direct = bridged and bool(trace.get("batch_launch"))
+        # A resident already owns the task and cancellation protocol. Keep its
+        # socket in this worker. Standalone CLIs still require tree supervision.
+        stream = dsh_native.HostStream(body, withdrawn) if direct else subprocess.Popen(
+            dsh_control.command(args, flag), stdin=task, stdout=subprocess.PIPE, stderr=diagnostics, cwd=cwd,
+            env=env, start_new_session=os.name != "nt", encoding="utf-8", errors="replace",
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        with stream as child, (watcher or dsh_control.watch(child, flag)) as stopped:
+            lines = child.lines if direct else stdout_queue(child.stdout)
             next_poll = rescan_at = 0
             control_stamp = None
             cancelled = False
@@ -429,7 +442,10 @@ def run_dsh(job, trace, diagnostics, control=None):
                                 state = dsh_control.verify_stop(job, trace)
                                 if state not in ("completed", "failed"):
                                     cancelled = True
-                                    dsh_control.stop_tree(child)
+                                    if direct:
+                                        child.stop()
+                                    else:
+                                        dsh_control.stop_tree(child)
                                     break
                             else:
                                 cancelled = True
@@ -445,6 +461,9 @@ def run_dsh(job, trace, diagnostics, control=None):
                                 control_sent = True
                         bridge.poll(session)
                         dispatch_notices.poll_dsh(private, job, session)
+                        if next(Path(private).glob("read-in-*.json"),None):
+                            import session_peers
+                            session_peers.poll(private,job,session)
                         changed = bridge_files(trace,bridge)
                         if steer_bridge.poll(session, trace) or changed:
                             save(job, trace)
@@ -709,7 +728,11 @@ class Cancelled(Exception):
     pass
 
 
-def main(job_id, attempt=None):
+def main(job_id, attempt=None, ticket=None):
+    if ticket:
+        import batch_dispatch
+        if not batch_dispatch.ready(job_id, attempt, ticket):
+            return
     with routing.connection(True) as db:
         version = db.execute("PRAGMA user_version").fetchone()[0]
         allow_col = "d.allow_subagents" if version >= 15 else "1"
@@ -730,6 +753,12 @@ def main(job_id, attempt=None):
         planned = launch.get("workspace_plan")
         parent = launch.get("wait_for_parent")
         audit = routing.session_routes.trace_fields(launch)
+        if ticket:
+            if not batch_dispatch.claim(db, job_id, attempt, ticket):
+                return
+            audit["batch_launch"] = "worker"
+        elif launch.get("batch_launch"):
+            return
         if planned:
             audit["workspace_plan"] = planned
         db.execute("UPDATE jobs SET trace=? WHERE id=?", (json.dumps({**audit, "worker": os.getpid()}), job_id))
@@ -740,6 +769,8 @@ def main(job_id, attempt=None):
     trace = {**audit, "events": EventJournal(), "worker": os.getpid()}
     with tempfile.TemporaryFile() as diagnostics, ExitStack() as resources:
         try:
+            if ticket and launch.get("batch_profile") != batch_dispatch.profile():
+                raise ValueError("DSH profile changed. No prompt submitted.")
             while parent:
                 check_cancel()
                 with routing.connection() as db:
@@ -753,6 +784,13 @@ def main(job_id, attempt=None):
                 control = resources.enter_context(dsh_control.live_run())
                 trace["dsh_control"] = control[0]
                 save(job, trace)
+            if ticket and planned:
+                frozen = dispatch_workspace.WorkspacePlan.from_record(planned)
+                dispatch_workspace.check_plan(frozen)
+                if not frozen.target and not frozen.create and job["cwd"] and frozen.directory == Path(job["cwd"]):
+                    current = dispatch_workspace.git_root(frozen.directory, writing=job["mode"]=="write")
+                    if (frozen.repo or frozen.plain_folder) and current != frozen.repo:
+                        raise ValueError("Workspace repository changed since batch reservation")
             with routing.connection(True) as db:
                 if not db.execute("""SELECT 1 FROM jobs WHERE id=? AND attempt_id IS ?
                         AND status='running' AND cancel_requested=0""", (job_id, attempt)).fetchone():
@@ -856,5 +894,37 @@ def main(job_id, attempt=None):
             save(job, trace, status)
 
 
+def _batch_worker(entry):
+    # Each thread owns its DB connection, prompt, cancellation flag and lease.
+    # The shared process ID cannot tell the reaper that this thread exited.
+    with routing.worker_database():
+        try:
+            main(*entry)
+        finally:
+            # A stopped bridge may still need reconciliation after main returns.
+            # Do not take a write lock on the ordinary terminal path.
+            with routing.connection() as db:
+                pending = db.execute("""SELECT 1 FROM jobs WHERE id=? AND attempt_id=? AND status='running'
+                    AND json_extract(trace,'$.worker')=?""", (*entry[:2], os.getpid())).fetchone()
+            if pending:
+                with routing.connection(True) as db:
+                    db.execute("""UPDATE jobs SET trace=json_set(trace,'$.worker_exited',1)
+                        WHERE id=? AND attempt_id=? AND status='running'
+                        AND json_extract(trace,'$.worker')=?""", (*entry[:2], os.getpid()))
+
+
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    if len(sys.argv) > 4:
+        from concurrent.futures import ThreadPoolExecutor
+        if (len(sys.argv) - 1) % 3:
+            raise ValueError("Incomplete batch launch ticket")
+        entries = [sys.argv[i:i+3] for i in range(1, len(sys.argv), 3)]
+        with ThreadPoolExecutor(max_workers=len(entries)) as pool:
+            # Submit all siblings before observing errors. map() can cancel
+            # unstarted siblings when an earlier future raises.
+            futures = [pool.submit(_batch_worker, entry) for entry in entries]
+            for future in futures:
+                future.result()
+    else:
+        with routing.worker_database() if len(sys.argv) == 4 else nullcontext():
+            main(*sys.argv[1:])

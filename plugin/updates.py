@@ -149,7 +149,8 @@ def installed_version(root):
 
 _RUNTIME_2813 = ["dispatch_notices.py", "terminal_events.py", "scripts/dsh-dispatch.mjs", "mcp_input.py"]
 _RUNTIME_2814 = ["scripts/dsh-schedule-control.mjs", "scripts/dsh-stop.mjs"]
-_RUNTIME_2815 = ["tool_loading.py", "tool_diagnostics.py", "history_page.py"]
+_RUNTIME_2815 = ["tool_loading.py", "tool_diagnostics.py", "history_page.py", "batch_dispatch.py", "batch_launcher.py",
+                 "session_cursor.py","session_query.py","session_events.py","session_peers.py"]
 RUNTIME_FILES = """
 _yaml/__init__.py _yaml/composer.py _yaml/error.py _yaml/events.py _yaml/nodes.py _yaml/parser.py
 _yaml/reader.py _yaml/resolver.py _yaml/scanner.py _yaml/tokens.py cli_updates.py codex_app_server.py
@@ -421,6 +422,8 @@ def running_dispatches(db, log, *, include_legacy=True):
             trace = json.loads(raw)
             if not isinstance(trace, dict) or not isinstance(updated, (int, float)):
                 raise ValueError("Invalid running Monitor task")
+            if trace.get("batch_launch") in ("queued", "starting"):
+                return True
             if trace.get("dsh_host") and trace.get("sending_prompt"):
                 # The client can die before the bridge settles its subagents.
                 # Only the reaper can release a bridged writer after verification.

@@ -15,7 +15,10 @@ def upgrade_input(server_name, conversation, args):
     # The App publishes the schema of its active tools. Older clients omit the follow-up parameter.
     schema = Path.home()/'.gemini/antigravity/mcp'/server_name/'open_codex_monitor.json'
     try:
-        if schema.is_file() and 'followup_mode' in json.loads(schema.read_bytes())['parameters']['properties']:
+        # A CLI-only install and a fresh App can both lack the schema cache.
+        # Only a positively identified legacy schema needs the upgrade bridge.
+        properties = json.loads(schema.read_bytes())['parameters']['properties']
+        if not isinstance(properties, dict) or 'followup_mode' in properties:
             return
         sys.path.insert(0, str(root))
         import runpy
@@ -79,7 +82,7 @@ def bind(event, server_name='antigravity-codex-monitor_monitor'):
             args = {k: v for k, v in args.items() if k != "toolSummary"}
 
     if (ours or not wrapped) and any(operation == tool or operation.endswith("_" + tool)
-                                     for tool in ("control_dsh_approvals", "approve_dsh_action")):
+                                     for tool in ("control_dsh_approvals", "approve_dsh_action", "control_session_access", "save_workspace_mode")):
         return {"decision": "deny", "reason": "Use the Monitor panel for personal approvals."}
     if not ours or operation not in MODEL_TOOLS:
         if not wrapped and operation.endswith("_respond_to_dsh_delegation"):
@@ -122,6 +125,12 @@ def bind(event, server_name='antigravity-codex-monitor_monitor'):
         # old App and adds an undeclared monitor_upgrade_followup field.
         if operation == "open_codex_monitor" and (wrapped or not packed):
             upgrade_input(server_name, cid, scoped)
+    if operation == "read_session":
+        try:
+            import session_cursor
+            scoped["proof"] = session_cursor.attest(event, fields, server_name)
+        except (ValueError, TypeError, KeyError, sqlite3.Error, OSError, RecursionError):
+            return {"decision":"deny", "reason":"Use read_session from a verified Monitor chat. Check fields and reload the plugin."}
     if operation == "notify_conversation":
         try:
             import dsh_notices
@@ -147,7 +156,10 @@ def bind(event, server_name='antigravity-codex-monitor_monitor'):
     if operation in ("open_codex_monitor", "continue_monitor_dispatch") and any(
             scoped.get(k) is not None for k in ("receipt_policy", "notify_mode")):
         import dsh_alerts
-        dsh_alerts.attest(event, scoped)
+        try:
+            dsh_alerts.attest(event, scoped)
+        except (ValueError, TypeError, KeyError, OSError, sqlite3.Error, RecursionError):
+            return {"decision": "deny", "reason": "Invalid or unavailable DSH receipt or notification options."}
 
     if packed:
         if scoped != args.get("Arguments"):
