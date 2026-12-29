@@ -171,7 +171,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.macos_runner == 'macos-26-intel' && '["macos-26-intel"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The two queued schedule checks each observe two real minute boundaries.
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -206,12 +207,18 @@ jobs:
           node tests/native_resume_wait.mjs
           python -u tests/native_children.py desktop-write desktop-stop resident-write resident-stop
           python -u tests/native_children.py desktop-disconnect resident-disconnect desktop-nested resident-nested
-      - name: Check bridge tool cancellation and queued schedule controls
+      - name: Check bridge tool cancellation
         if: success() || failure()
         run: |
           cli=.github/native-ci/node_modules/@deepseek-ai/dsh/lib/bin.js
           for role in sdk desktop; do
             python -u tests/native_124_dispatch.py "$cli" "$role" tools
+          done
+      - name: Check queued schedule controls
+        if: success() || failure()
+        run: |
+          cli=.github/native-ci/node_modules/@deepseek-ai/dsh/lib/bin.js
+          for role in sdk desktop; do
             python -u tests/native_124_schedules.py "$cli" queue "$role" standard
           done
       - name: Check concurrent SDK startup and replay protection

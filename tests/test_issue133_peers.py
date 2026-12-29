@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import runpy
+import secrets
 import subprocess
 import shutil
 import sqlite3
@@ -174,6 +175,10 @@ class Access(Sample):
         other = "bbbbbbbb-1234-1234-1234-123456789abc"
         path = self.root / "codex/archived_sessions" / f"rollout-history-{other}.jsonl.zst"
         path.parent.mkdir(parents=True)
+        api_value, bearer = secrets.token_hex(16), secrets.token_hex(16)
+        samples = {label: secrets.token_hex(16) for label in ("PRIVATE KEY", "RSA PRIVATE KEY")}
+        pem = "\n".join(f"-----BEGIN {label}-----\n{body}\n-----END {label}-----"
+                        for label, body in samples.items())
         with zstd.open(path, "wb") as f:
             for e in [
                 dict(type="session_meta", payload=dict(id=other, cwd=str(self.root))),
@@ -183,19 +188,20 @@ class Access(Sample):
                     name="run",
                     call_id="v",
                     arguments=json.dumps(
-                        dict(api_key="sensitive", description="Authorization: Bearer sensitive")
+                        dict(api_key=api_value, description=f"Authorization: Bearer {bearer}")
                     ),
                 ),
                 codex(
                     "function_call_output",
                     call_id="v",
-                    output="-----BEGIN PRIVATE KEY-----\nsensitive\n-----END PRIVATE KEY-----",
+                    output=pem,
                 ),
             ]:
                 f.write(json.dumps(e).encode() + b"\n")
         p = self.ask(active_only=False, detail="full", session_ids=[other])
         self.assertIn("archived", str(p))
-        self.assertNotIn("sensitive", str(p))
+        for value in (api_value, bearer, *samples.values()):
+            self.assertNotIn(value, str(p))
         page = self.ask(executor="codex")
         with zstd.open(Path(str(self.c) + ".zst"), "wb") as f:
             f.write(self.c.read_bytes())
