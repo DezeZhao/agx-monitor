@@ -17,7 +17,7 @@ import tempfile
 import time
 
 from codex_paths import codex_home, dsh_home, monitor_env, monitor_connection
-from dispatch_log import locked, retry_sharing
+from dispatch_log import cleanup_marker, locked, retry_sharing
 import routing
 import run_models
 
@@ -131,10 +131,11 @@ def remove_full_message(artifacts, dispatch):
         path.unlink(missing_ok=True)
 
 
-def remove_brief(artifacts, dispatch):
-    path = artifacts / brief_filename(dispatch)
+def _discard_optional(path):
+    # A Windows reader can keep an obsolete companion locked. The standard
+    # receipt remains authoritative even if removal must wait for a later write.
     if not path.is_symlink() and path.is_file():
-        path.unlink(missing_ok=True)
+        cleanup_marker(path)
 
 
 def _dispatch_meta(receipt, dispatch, db=None):
@@ -249,6 +250,12 @@ def batch_receipt_filename(artifacts, dispatch, status, attempt_id=None):
     bpath = artifacts / brief_filename(dispatch)
     try:
         if bpath.is_symlink() or not bpath.is_file():
+            return legacy
+        # A brief is always committed after its standard receipt. Reject
+        # stale copies even if a retry reused the same attempt and status.
+        standard = artifacts / legacy
+        if (standard.is_symlink() or not standard.is_file()
+                or bpath.stat().st_mtime_ns < standard.stat().st_mtime_ns):
             return legacy
         doc = json.loads(bpath.read_text(encoding="utf-8"))
         if (not isinstance(doc, dict) or doc.get("receipt_kind") != "brief"
@@ -584,10 +591,12 @@ def _save_full_reply(artifacts, dispatch, receipt, db):
 def write_receipt(artifacts, dispatch, receipt, *, db=None):
     receipt.pop("final_message_file", None)
     status = receipt.get("status")
+    bpath = artifacts / brief_filename(dispatch)
+    full_path = artifacts / full_message_filename(dispatch)
     if status == "unavailable":
         (artifacts / receipt_filename(dispatch)).unlink(missing_ok=True)
-        remove_brief(artifacts, dispatch)
-        remove_full_message(artifacts, dispatch)
+        _discard_optional(bpath)
+        _discard_optional(full_path)
         return
 
     terminal = status in TERMINAL
@@ -611,24 +620,16 @@ def write_receipt(artifacts, dispatch, receipt, *, db=None):
             if receipt.get("truncated"):
                 receipt.update(final_message_length=len(text), final_message_file=full_file)
     if not full_file:
-        # A previous attempt may have left a full file. A locked file must
-        # never prevent sending the standard receipt without that reference.
-        try:
-            remove_full_message(artifacts, dispatch)
-        except OSError:
-            if not needs_full:
-                raise
+        _discard_optional(full_path)
 
     save(artifacts / receipt_filename(dispatch), receipt)
-    if use_brief:
-        bpath = artifacts / brief_filename(dispatch)
-        if not bpath.is_symlink():
-            try:
-                save(bpath, build_brief_receipt(receipt, text, full_file, mode, dsh_perm))
-                return
-            except OSError:
-                pass
-    remove_brief(artifacts, dispatch)
+    if use_brief and not bpath.is_symlink():
+        try:
+            save(bpath, build_brief_receipt(receipt, text, full_file, mode, dsh_perm))
+            return
+        except OSError:
+            pass
+    _discard_optional(bpath)
 
 
 def save_receipt(artifacts, dispatch, receipt, *, db=None):

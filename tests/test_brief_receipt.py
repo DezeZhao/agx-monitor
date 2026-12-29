@@ -312,6 +312,40 @@ class BriefReceiptTests(unittest.TestCase):
         self.assertEqual(followup_hook.batch_receipt_filename(
             self.artifacts, "job-1", "completed", "att-1"), legacy)
 
+    def test_stale_brief_cannot_override_a_newer_standard_receipt(self):
+        self._enable_brief()
+        receipt = dict(self._base_receipt(), mode="write")
+        followup_hook.write_receipt(self.artifacts, "job-1", receipt)
+        brief = self.artifacts / followup_hook.brief_filename("job-1")
+        os.utime(brief, (1000000000, 1000000000))
+        legacy = followup_hook.receipt_filename("job-1")
+        self.assertEqual(followup_hook.notice_receipt_filename(self.artifacts, "job-1", receipt), legacy)
+        self.assertEqual(followup_hook.batch_receipt_filename(
+            self.artifacts, "job-1", "completed", "att-1"), legacy)
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_open_windows_reader_does_not_block_delivery_or_recovery(self):
+        self._enable_brief()
+        brief = self.artifacts / followup_hook.brief_filename("job-1")
+        full = self.artifacts / followup_hook.full_message_filename("job-1")
+        legacy = self.artifacts / followup_hook.receipt_filename("job-1")
+        for path in (full, brief):
+            with self.subTest(locked=path.suffix):
+                receipt = dict(self._base_receipt(text="A" * 2600), mode="write")
+                followup_hook.write_receipt(self.artifacts, "job-1", receipt)
+                receipt.update(attempt_id="att-2", final_message="B" * 2600)
+                with path.open("rb"):
+                    followup_hook.write_receipt(self.artifacts, "job-1", receipt)
+                    self.assertEqual(json.loads(legacy.read_bytes()), receipt)
+                    self.assertEqual(followup_hook.notice_receipt_filename(
+                        self.artifacts, "job-1", receipt), legacy.name)
+                    self.assertEqual(followup_hook.batch_receipt_filename(
+                        self.artifacts, "job-1", "completed", "att-2"), legacy.name)
+                followup_hook.write_receipt(self.artifacts, "job-1", receipt)
+                self.assertEqual(followup_hook.notice_receipt_filename(
+                    self.artifacts, "job-1", receipt), brief.name)
+                self.assertEqual(full.read_text(encoding="utf-8"), receipt["final_message"])
+
     def test_unavailable_and_remove_cleanup(self):
         self._enable_brief("1")
         text = "X" * 2600
