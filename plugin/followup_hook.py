@@ -97,7 +97,7 @@ BRIEF_TRIGGER = BRIEF_LIMIT + BRIEF_MIN_OMIT
 BRIEF_READONLY_TRIGGER = 4000
 BRIEF_HEAD = 900
 BRIEF_TAIL = 1050
-_FALSE_VALUES = ("0", "false", "off", "no")
+_BRIEF_TRUE = {"1", "true", "on", "yes"}
 
 
 def brief_flag_path():
@@ -105,17 +105,16 @@ def brief_flag_path():
 
 
 def brief_enabled():
-    env_val = os.environ.get(BRIEF_ENV)
-    if env_val is not None and env_val.strip():
-        return env_val.strip().lower() not in _FALSE_VALUES
-    flag = brief_flag_path()
-    if not flag.is_file() or flag.is_symlink():
-        return False
-    try:
-        val = flag.read_text(encoding="utf-8").strip().lower()
-    except OSError:
-        return False
-    return bool(val) and val not in _FALSE_VALUES
+    value = os.environ.get(BRIEF_ENV)
+    if value is None:
+        flag = brief_flag_path()
+        try:
+            if flag.is_symlink() or not flag.is_file():
+                return False
+            value = flag.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeError):
+            return False
+    return value.strip().lower() in _BRIEF_TRUE
 
 
 def brief_filename(dispatch):
@@ -238,35 +237,32 @@ def build_brief_receipt(receipt, full_text, full_file, mode=None, dsh_permission
 
 
 def notice_receipt_filename(artifacts, dispatch, receipt):
-    if (
-        brief_enabled()
-        and receipt.get("status") in TERMINAL
-        and not receipt.get("pending_questions")
-    ):
-        bpath = artifacts / brief_filename(dispatch)
-        if not bpath.is_symlink() and bpath.is_file():
-            return brief_filename(dispatch)
-    return receipt_filename(dispatch)
+    if receipt.get("pending_questions"):
+        return receipt_filename(dispatch)
+    return batch_receipt_filename(artifacts, dispatch, receipt.get("status"), receipt.get("attempt_id"))
 
 
 def batch_receipt_filename(artifacts, dispatch, status, attempt_id=None):
-    if brief_enabled() and status in TERMINAL:
-        bpath = artifacts / brief_filename(dispatch)
-        if not bpath.is_symlink() and bpath.is_file():
-            try:
-                doc = json.loads(bpath.read_text(encoding="utf-8"))
-            except (OSError, ValueError, UnicodeError):
-                doc = None
-            if (
-                isinstance(doc, dict)
-                and doc.get("receipt_kind") == "brief"
-                and doc.get("dispatch_id") == dispatch
-                and doc.get("status") == status
-                and (attempt_id is None or doc.get("attempt_id") == attempt_id)
-                and not doc.get("pending_questions")
-            ):
-                return brief_filename(dispatch)
-    return receipt_filename(dispatch)
+    legacy = receipt_filename(dispatch)
+    if status not in TERMINAL or not brief_enabled():
+        return legacy
+    bpath = artifacts / brief_filename(dispatch)
+    try:
+        if bpath.is_symlink() or not bpath.is_file():
+            return legacy
+        doc = json.loads(bpath.read_text(encoding="utf-8"))
+        if (not isinstance(doc, dict) or doc.get("receipt_kind") != "brief"
+                or doc.get("dispatch_id") != dispatch or doc.get("status") != status
+                or doc.get("attempt_id") != attempt_id or doc.get("pending_questions")):
+            return legacy
+        if doc.get("truncated"):
+            full = artifacts / full_message_filename(dispatch)
+            if (doc.get("final_message_file") != full.name or full.is_symlink()
+                    or not full.is_file() or not full.stat().st_size):
+                return legacy
+    except (OSError, ValueError):
+        return legacy
+    return bpath.name
 
 
 def has_directory_index(db):
@@ -565,55 +561,74 @@ def goal_changes(db, receipt, cursor):
     return cursor
 
 
-def write_receipt(artifacts, dispatch, receipt, *, db=None):
+def _save_full_reply(artifacts, dispatch, receipt, db):
+    """Return the exact saved text, never a truncated preview posing as the full reply."""
     import dispatch_status
+    preview = receipt.get("final_message") or ""
+    try:
+        text = preview
+        if receipt.get("truncated"):
+            if not receipt.get("conversation_id"):
+                return None
+            text = dispatch_status.full_final_message(receipt["conversation_id"], dispatch, db=db)
+            if (not text or len(text) <= 4000 or not text.startswith(preview)
+                    or len(text) != receipt.get("final_message_length", len(text))):
+                return None
+        if save_text(artifacts / full_message_filename(dispatch), text):
+            return text
+    except (ValueError, OSError, sqlite3.Error):
+        pass
+    return None
+
+
+def write_receipt(artifacts, dispatch, receipt, *, db=None):
     receipt.pop("final_message_file", None)
-    use_brief = brief_enabled()
-    mode, dsh_perm = (
-        _dispatch_meta(receipt, dispatch, db=db)
-        if (use_brief and receipt.get("status") in TERMINAL)
-        else (None, None)
-    )
-    brief_trigger = brief_trigger_for_mode(mode, receipt=receipt, dsh_permission=dsh_perm)
-    full_text = ""
-    brief_full_file = None
-    if receipt.get("status") in TERMINAL and (receipt.get("truncated") or use_brief):
-        if receipt.get("conversation_id"):
-            try:
-                full_text = dispatch_status.full_final_message(receipt["conversation_id"], dispatch, db=db)
-            except (ValueError, OSError, sqlite3.Error):
-                full_text = receipt.get("final_message") or ""
-        else:
-            full_text = receipt.get("final_message") or ""
-        if receipt.get("truncated") and len(full_text) > 4000:
-            receipt["final_message_length"] = len(full_text)
-            if save_text(artifacts / full_message_filename(dispatch), full_text):
-                receipt["final_message_file"] = full_message_filename(dispatch)
-                brief_full_file = full_message_filename(dispatch)
-        elif use_brief and len(full_text) > brief_trigger:
-            if save_text(artifacts / full_message_filename(dispatch), full_text):
-                brief_full_file = full_message_filename(dispatch)
-        else:
-            remove_full_message(artifacts, dispatch)
-    else:
-        remove_full_message(artifacts, dispatch)
-    if receipt.get("status") == "unavailable":
+    status = receipt.get("status")
+    if status == "unavailable":
         (artifacts / receipt_filename(dispatch)).unlink(missing_ok=True)
         remove_brief(artifacts, dispatch)
-    else:
-        save(artifacts / receipt_filename(dispatch), receipt)
-        if use_brief and receipt.get("status") in TERMINAL:
-            bpath = artifacts / brief_filename(dispatch)
-            if not bpath.is_symlink():
-                try:
-                    brief_doc = build_brief_receipt(
-                        receipt, full_text, brief_full_file, mode=mode, dsh_permission=dsh_perm
-                    )
-                    save(bpath, brief_doc)
-                except OSError:
-                    remove_brief(artifacts, dispatch)
+        remove_full_message(artifacts, dispatch)
+        return
+
+    terminal = status in TERMINAL
+    use_brief = terminal and not receipt.get("pending_questions") and brief_enabled()
+    text = receipt.get("final_message") or ""
+    needs_full = terminal and receipt.get("truncated")
+    if use_brief:
+        mode, dsh_perm = _dispatch_meta(receipt, dispatch, db=db)
+        trigger = brief_trigger_for_mode(mode, receipt=receipt, dsh_permission=dsh_perm)
+        needs_full = needs_full or len(text) > trigger
+
+    full_file = None
+    if needs_full:
+        text = _save_full_reply(artifacts, dispatch, receipt, db)
+        if text is None:
+            # The standard receipt still carries up to 4000 characters and
+            # the original length for recovery via get_dispatch_status.
+            use_brief = False
         else:
-            remove_brief(artifacts, dispatch)
+            full_file = full_message_filename(dispatch)
+            if receipt.get("truncated"):
+                receipt.update(final_message_length=len(text), final_message_file=full_file)
+    if not full_file:
+        # A previous attempt may have left a full file. A locked file must
+        # never prevent sending the standard receipt without that reference.
+        try:
+            remove_full_message(artifacts, dispatch)
+        except OSError:
+            if not needs_full:
+                raise
+
+    save(artifacts / receipt_filename(dispatch), receipt)
+    if use_brief:
+        bpath = artifacts / brief_filename(dispatch)
+        if not bpath.is_symlink():
+            try:
+                save(bpath, build_brief_receipt(receipt, text, full_file, mode, dsh_perm))
+                return
+            except OSError:
+                pass
+    remove_brief(artifacts, dispatch)
 
 
 def save_receipt(artifacts, dispatch, receipt, *, db=None):

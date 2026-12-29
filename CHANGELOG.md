@@ -4,6 +4,10 @@
 
 ## v2.8.15（未发布 / Unreleased）
 
+[#119](https://github.com/Lyl101010/antigravity-codex-monitor/issues/119) [@gxxc](https://github.com/gxxc) 在 [#132](https://github.com/Lyl101010/antigravity-codex-monitor/pull/132) 贡献了实验性的精简终态回执，默认关闭。在 `CODEX_HOME` 下创建内容为 `1` 的 `monitor-brief.flag` 可开启。环境变量 `ANTIGRAVITY_MONITOR_BRIEF_RECEIPT` 优先，仅 `1`、`true`、`on`、`yes` 开启。写入任务超过 2300 字符、只读任务超过 4000 字符时保留首尾并另存全文。有待答问题或全文保存失败时沿用标准回执。
+
+Thanks to [@gxxc](https://github.com/gxxc) for the opt-in brief terminal receipts in [#132](https://github.com/Lyl101010/antigravity-codex-monitor/pull/132). To enable them, write `1` to `monitor-brief.flag` in `CODEX_HOME`. The environment variable `ANTIGRAVITY_MONITOR_BRIEF_RECEIPT` takes precedence. Only `1`, `true`, `on` and `yes` enable the feature. Write replies over 2,300 characters and read-only replies over 4,000 use excerpts with a separate full file. Open questions or a failed full save use the standard receipt.
+
 [#127](https://github.com/Lyl101010/antigravity-codex-monitor/issues/127) 默认仅预加载派单和续接，其余 14 项按需加载。升级时迁移 v2.8.13 和 v2.8.14 的旧默认配置，支持保留和撤销。如果工具从宿主清单消失，可通过面板或安装包检查加载设置，用 `doctor --host` 核对裁剪情况。
 
 [#120](https://github.com/Lyl101010/antigravity-codex-monitor/issues/120) 按需调用首次传对象，兼容已到达钩子的历史文本。拒绝混用外壳和未知字段，保留原聊天绑定与授权检查。宿主可能在调用钩子前拒绝字符串，遇到投递结果不明时先核对原回执。

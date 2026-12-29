@@ -5,12 +5,14 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 PLUGIN_DIR = Path(__file__).resolve().parents[1] / "plugin"
 if str(PLUGIN_DIR) not in sys.path:
     sys.path.insert(0, str(PLUGIN_DIR))
 
+import dispatch_status
 import event_followup
 import followup_hook
 import routing
@@ -75,6 +77,20 @@ class BriefReceiptTests(unittest.TestCase):
         self.assertTrue(followup_hook.brief_enabled())
 
         self._enable_brief("off")
+        self.assertFalse(followup_hook.brief_enabled())
+
+    def test_opt_in_requires_an_explicit_true_value(self):
+        flag = followup_hook.brief_flag_path()
+        for raw in ("1", " YES ", "On", "true", "0", "off", "false", "no", "ture", "2", "", " "):
+            expected = raw in ("1", " YES ", "On", "true")
+            with self.subTest(source="flag", raw=raw):
+                flag.write_text(raw, encoding="utf-8-sig")
+                self.assertEqual(followup_hook.brief_enabled(), expected)
+            with self.subTest(source="env", raw=raw):
+                self._enable_brief("0" if expected else "1")
+                with mock.patch.dict(os.environ, {followup_hook.BRIEF_ENV: raw}):
+                    self.assertEqual(followup_hook.brief_enabled(), expected)
+        flag.write_bytes(b"\xff\xfe")
         self.assertFalse(followup_hook.brief_enabled())
 
     def test_flag_off_keeps_legacy_behavior_and_cleans_stale_brief(self):
@@ -192,20 +208,26 @@ class BriefReceiptTests(unittest.TestCase):
     def test_pending_questions_uses_legacy_receipt_in_notice(self):
         self._enable_brief("1")
         receipt = self._base_receipt(status="completed", text="need choice")
+        followup_hook.write_receipt(self.artifacts, "job-1", receipt)
         receipt["pending_questions"] = [{"question_id": "q1", "text": "approve?"}]
-        with mock.patch("dispatch_status.full_final_message", return_value="need choice"):
-            followup_hook.write_receipt(self.artifacts, "job-1", receipt)
+        followup_hook.write_receipt(self.artifacts, "job-1", receipt)
+        self.assert_legacy_only(receipt)
         self.assertEqual(
             followup_hook.notice_receipt_filename(self.artifacts, "job-1", receipt),
             followup_hook.receipt_filename("job-1"),
         )
 
-    def test_symlink_and_write_failure_fallback_to_legacy(self):
+    def test_symlink_fallback_to_legacy(self):
         self._enable_brief("1")
         victim = self.root / "victim.txt"
         victim.write_text("keep", encoding="utf-8")
         bpath = self.artifacts / followup_hook.brief_filename("job-sym")
-        bpath.symlink_to(victim)
+        try:
+            bpath.symlink_to(victim)
+        except OSError as exc:
+            if getattr(exc, "winerror", None) == 1314:
+                self.skipTest("Windows symlink privilege unavailable")
+            raise
         receipt = self._base_receipt(dispatch="job-sym", text="hello")
         with mock.patch("dispatch_status.full_final_message", return_value="hello"):
             followup_hook.write_receipt(self.artifacts, "job-sym", receipt)
@@ -215,6 +237,8 @@ class BriefReceiptTests(unittest.TestCase):
             followup_hook.receipt_filename("job-sym"),
         )
 
+    def test_write_failure_fallback_to_legacy(self):
+        self._enable_brief()
         orig_save = followup_hook.save
 
         def flaky_save(path, data):
@@ -233,6 +257,61 @@ class BriefReceiptTests(unittest.TestCase):
             followup_hook.receipt_filename("job-err"),
         )
 
+    def assert_legacy_only(self, receipt):
+        dispatch = receipt["dispatch_id"]
+        legacy = followup_hook.receipt_filename(dispatch)
+        saved = json.loads((self.artifacts / legacy).read_bytes())
+        self.assertEqual(saved["final_message"], receipt["final_message"])
+        self.assertEqual(saved["revision"], receipt["revision"])
+        self.assertNotIn("final_message_file", saved)
+        self.assertFalse((self.artifacts / followup_hook.brief_filename(dispatch)).exists())
+        self.assertEqual(followup_hook.notice_receipt_filename(self.artifacts, dispatch, receipt), legacy)
+        self.assertEqual(followup_hook.batch_receipt_filename(
+            self.artifacts, dispatch, receipt["status"], receipt["attempt_id"]), legacy)
+
+    def test_full_file_failure_discards_stale_brief_and_keeps_standard_receipt(self):
+        self._enable_brief()
+        for length in (2301, 4000, 4001):
+            for failure in ("refused", "io"):
+                with self.subTest(length=length, failure=failure):
+                    text = "文" * length
+                    receipt = self._base_receipt(text=text, truncated=length > 4000)
+                    receipt["mode"] = "write"
+                    with mock.patch("dispatch_status.full_final_message", return_value=text):
+                        followup_hook.write_receipt(self.artifacts, "job-1", receipt)
+                        self.assertTrue((self.artifacts / followup_hook.brief_filename("job-1")).exists())
+                        with mock.patch.object(followup_hook, "save_text", return_value=False,
+                                               side_effect=OSError("disk full") if failure == "io" else None):
+                            followup_hook.write_receipt(self.artifacts, "job-1", receipt)
+                    self.assert_legacy_only(receipt)
+                    self.assertFalse((self.artifacts / followup_hook.full_message_filename("job-1")).exists())
+
+    def test_partial_or_missing_source_never_becomes_a_full_file(self):
+        self._enable_brief()
+        text = "首" * 4000 + "不可省略的结论"
+        for source in (None, "", text[:4000], text[:-1], "错" * len(text)):
+            with self.subTest(source_length=len(source or "")):
+                receipt = self._base_receipt(text=text, truncated=True)
+                receipt["mode"] = "write"
+                with mock.patch("dispatch_status.full_final_message", return_value=source,
+                                side_effect=OSError() if source is None else None):
+                    followup_hook.write_receipt(self.artifacts, "job-1", receipt)
+                self.assert_legacy_only(receipt)
+                self.assertFalse((self.artifacts / followup_hook.full_message_filename("job-1")).exists())
+
+    def test_missing_full_file_or_wrong_attempt_falls_back_on_both_routes(self):
+        self._enable_brief()
+        receipt = self._base_receipt(text="A" * 2400)
+        receipt["mode"] = "write"
+        followup_hook.write_receipt(self.artifacts, "job-1", receipt)
+        legacy = followup_hook.receipt_filename("job-1")
+        self.assertEqual(followup_hook.notice_receipt_filename(
+            self.artifacts, "job-1", dict(receipt, attempt_id="other")), legacy)
+        (self.artifacts / followup_hook.full_message_filename("job-1")).unlink()
+        self.assertEqual(followup_hook.notice_receipt_filename(self.artifacts, "job-1", receipt), legacy)
+        self.assertEqual(followup_hook.batch_receipt_filename(
+            self.artifacts, "job-1", "completed", "att-1"), legacy)
+
     def test_unavailable_and_remove_cleanup(self):
         self._enable_brief("1")
         text = "X" * 2600
@@ -250,10 +329,43 @@ class BriefReceiptTests(unittest.TestCase):
 
         with mock.patch("dispatch_status.full_final_message", return_value=text):
             followup_hook.write_receipt(self.artifacts, "job-clean", receipt)
-        self.assertTrue(followup_hook.remove_owned_json(bpath, "dispatch_id", "job-clean"))
-        self.assertTrue(followup_hook.remove_owned_json(rpath, "dispatch_id", "job-clean"))
-        followup_hook.remove_full_message(self.artifacts, "job-clean")
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        followup_hook.register_directory(db, "conv-1", self.artifacts.resolve())
+        with mock.patch("run_models.brain_roots", return_value=[]):
+            followup_hook.remove_receipts(db, {"job-clean": SimpleNamespace(owner="conv-1")})
         self.assertFalse(bpath.exists() or rpath.exists() or fpath.exists())
+
+    def test_timer_panel_and_full_recovery_from_dsh_status(self):
+        self._enable_brief()
+        text = "结果🙂" * 1750
+        dispatch = "dsh-review"
+        trace = json.dumps(dict(final_message=text, dsh_permission="read-only"))
+        with routing.connection(True) as db:
+            db.execute("""INSERT INTO jobs(id,conversation,prompt,cwd,mode,effort,resume,executor,status,
+                created,started,updated,trace,attempt_id,origin,parent_dispatch_id,panel_notified)
+                VALUES(?, 'conv-1', 'review', '.', 'write', 'medium', '', 'dsh', 'completed',
+                       1, 1, 2, ?, 'att-1', 'panel', 'parent', 0)""", (dispatch, trace))
+        standard = self.artifacts / followup_hook.receipt_filename(dispatch)
+        brief = self.artifacts / followup_hook.brief_filename(dispatch)
+        self.assertIn(brief.name, str(followup_hook.panel_notifications("conv-1", self.artifacts)))
+        self.assertEqual(json.loads(brief.read_bytes())["dsh_permission"], "read-only")
+        original = json.loads(standard.read_bytes())
+        watches = self.artifacts / ".monitor-followup"
+        watches.mkdir(exist_ok=True)
+        for failed in (False, True):
+            followup_hook.save(standard, dict(original, timer_pending=True))
+            with mock.patch.object(followup_hook, "save_text", wraps=followup_hook.save_text,
+                                   side_effect=OSError("locked") if failed else None):
+                wake = followup_hook.read_watches(self.artifacts, watches, "conv-1", dispatch)
+            self.assertIn(standard.name if failed else brief.name, str(wake))
+            self.assertEqual(brief.exists(), not failed)
+        saved = json.loads(standard.read_bytes())
+        self.assertTrue(saved["truncated"])
+        self.assertNotIn("final_message_file", saved)
+        tail = dispatch_status.summary("conv-1", dispatch, final_message_offset=4000)
+        self.assertEqual(tail["revision"], original["revision"])
+        self.assertEqual(saved["final_message"] + tail["final_message"], text)
 
     def test_terminal_notice_mentions_brief_and_full_file(self):
         self._enable_brief("1")
