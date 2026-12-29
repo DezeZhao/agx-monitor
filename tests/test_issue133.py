@@ -1,5 +1,6 @@
 """Small public log fixtures. The fixture profile is never the user's home."""
 
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -40,8 +41,10 @@ def dsh(kind, seq, **data):
 
 class Sample(unittest.TestCase):
     def setUp(self):
-        self.root = p = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.enterContext(
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.root = p = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        stack.enter_context(
             patch.dict(
                 os.environ,
                 HOME=str(p),
@@ -83,7 +86,7 @@ class Sample(unittest.TestCase):
             dsh("turn/start", 1),
             dsh("tool/call", 2, callId="test", name="shell", arguments=dict(command="echo ok")),
         )
-        self.enterContext(patch("session_events.live", return_value={}))
+        stack.enter_context(patch("session_events.live", return_value={}))
         self.maxDiff = 500
 
     def job(self, did, sid, executor="codex", owner="a", parent=None, status="running", **trace):

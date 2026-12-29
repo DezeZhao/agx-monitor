@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import test_event_followup as fixtures
 import event_followup as events
@@ -104,11 +104,24 @@ e.supervise(stall_seconds={stall},poll_seconds=.2)
             events.followup_hook.save(path, record)
             yield path
 
+    @contextmanager
+    def listener_reads(self, responses):
+        # Linux also reads /proc/<pid>/stat to check that the listener is alive.
+        target = self.c.root / ".monitor-listener.json"
+        read = Mock(side_effect=responses)
+        original = Path.read_bytes
+
+        def scoped(path):
+            return read(path) if path == target else original(path)
+
+        with patch.object(Path, "read_bytes", scoped):
+            yield read
+
     def test_register_during_windows_heartbeat_replace(self):
         with self.windows_listener() as path:
             # Only the read races with os.replace. Register exactly once.
             reads = [PermissionError(13, "busy"), path.read_bytes()]
-            with patch.object(Path, "read_bytes", autospec=True, side_effect=reads) as read:
+            with self.listener_reads(reads) as read:
                 self.assertTrue(events.register(self.c.owner, "first"))
                 self.assertEqual([call.args for call in read.call_args_list], [(path,), (path,)])
             with routing.connection() as db:
@@ -119,17 +132,17 @@ e.supervise(stall_seconds={stall},poll_seconds=.2)
         denied = PermissionError(13, "busy")
         with self.windows_listener(), patch.object(events.time, "sleep") as sleep:
             for response in (stale, b"{", b"[]", FileNotFoundError()):
-                with self.subTest(response=response), patch.object(Path, "read_bytes", side_effect=[denied, response]) as read:
+                with self.subTest(response=response), self.listener_reads([denied, response]) as read:
                     self.assertFalse(events.register(self.c.owner, "first"))
                     self.assertEqual(read.call_count, 2)
             sleep.reset_mock()
-            with patch.object(Path, "read_bytes", side_effect=denied) as read:
+            with self.listener_reads(denied) as read:
                 self.assertFalse(events.register(self.c.owner, "first"))
                 self.assertGreater(read.call_count, 1)
                 self.assertLessEqual(sum(call.args[0] for call in sleep.call_args_list), .04)
         with patch.object(events, "os") as platform:
             platform.name = "posix"
-            with patch.object(Path, "read_bytes", side_effect=denied) as read:
+            with self.listener_reads(denied) as read:
                 self.assertFalse(events.register(self.c.owner, "first"))
                 read.assert_called_once()
         with routing.connection() as db:

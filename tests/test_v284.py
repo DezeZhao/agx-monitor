@@ -181,7 +181,8 @@ class LocalProfile(unittest.TestCase):
             with self.assertRaises(ValueError):
                 request("other", action="open_folder", folder_token=result)
             full = request("room")
-            self.assertEqual(Path(full["path"]).parent, default)
+            # On macOS the temporary HOME can use /var while self.home resolves to /private/var.
+            self.assertTrue(Path(full["path"]).parent.samefile(default))
             opened.assert_not_called()
             request(**scope, action="open_folder", folder_token=result)
             opened.assert_called_once_with(chosen)

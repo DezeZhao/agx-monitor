@@ -1,5 +1,6 @@
 """#136: scoped batch reservation, worker handoff and visible live activity."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -22,8 +23,11 @@ class Batch(unittest.TestCase):
     def setUp(self):
         panel.FocusedPanel.setUp(self)
         self.assertIs(self.routing, routing)
-        self.launch = self.enterContext(patch.object(batch,"launch"))
-        self.enterContext(patch.object(routing,"executable",return_value=sys.executable))
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        stack.enter_context(patch.dict(os.environ, GIT_CONFIG_COUNT="0"))
+        self.launch = stack.enter_context(patch.object(batch,"launch"))
+        stack.enter_context(patch.object(routing,"executable",return_value=sys.executable))
         routing.save_global_defaults(default_executor="dsh")
 
     def tasks(self, count):
