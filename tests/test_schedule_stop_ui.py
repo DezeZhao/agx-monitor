@@ -154,5 +154,6 @@ window.fetch=async (path,options={})=>{
   document.body.dataset.result='passed';
 })().catch(error=>document.body.dataset.result=String(error.stack));
 </script>"""
-        page = PANEL.read_text(encoding="utf-8").replace("<head>", "<head>"+setup, 1)
+        from panel_fixture import base_panel
+        page = base_panel(PANEL).decode("utf-8").replace("<head>", "<head>"+setup, 1)
         self.assertEqual(exercise_panel(PANEL, page.replace("</body>",exercise+"</body>")), "passed")

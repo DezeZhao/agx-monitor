@@ -169,7 +169,7 @@ server.mcp.run()
 
 
 class HostFirstCallTests(unittest.TestCase):
-    server = "antigravity-codex-monitor_monitor"
+    server = "agx-monitor_monitor"
 
     def setUp(self):
         self.bind = runpy.run_path(str(PLUGIN / "scripts/conversation.py"))["bind"]
@@ -319,7 +319,7 @@ class HostFirstCallTests(unittest.TestCase):
                 self.assertEqual(self.bind(self.native(name, dict(Arguments="{}"), owner=""))["decision"], "deny")
             for name in ("control_dsh_approvals", "approve_dsh_action"):
                 self.assertEqual(self.bind(self.native(name, dict(Arguments="{}")))["decision"], "deny")
-            for server in ("foreign_monitor", "antigravity-codex-monitor_monitor_copy"):
+            for server in ("foreign_monitor", "agx-monitor_monitor_copy"):
                 event = self.native("open_codex_monitor", dict(Arguments="{}"), server=server)
                 self.assertEqual(self.bind(event), {"decision": "allow"})
             proof.assert_not_called()

@@ -38,7 +38,7 @@ def scenario(cwd, provider):
     # a human choice in the first-dispatch dialog before any tool can route.
     routing.save_global_defaults(default_executor="dsh")
     env = dict(os.environ, PYTHONPATH=PATHS, PYTHONDONTWRITEBYTECODE="1", PYTHONUTF8="1")
-    service = "antigravity-codex-monitor_monitor"
+    service = "agx-monitor_monitor"
     prompts = []
 
     def answer(peer, request):

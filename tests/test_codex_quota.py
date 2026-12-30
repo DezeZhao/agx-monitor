@@ -507,7 +507,7 @@ class CodexQuotaTests(unittest.TestCase):
 @unittest.skipUnless(chromium(), "requires Chromium")
 class CodexQuotaBrowserTests(unittest.TestCase):
     def test_single_window_empty_and_expired_quota_in_packaged_panel(self):
-        self.assertEqual(exercise_panel(ROOT / "plugin/ui/app.html", QUOTA_PAGE), "passed")
+        self.assertEqual(exercise_panel(ROOT / "plugin/ui/app.html", QUOTA_PAGE, bundled=True), "passed")
 
 
 QUOTA_PAGE = r'''<!doctype html><meta charset="utf-8"><body data-result="loading">

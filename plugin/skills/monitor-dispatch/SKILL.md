@@ -1,11 +1,13 @@
 ---
 name: monitor-dispatch
-description: Use Antigravity Codex Monitor for scoped Codex or DeepSeek Harness work, including project reviews, implementation, tests, scripts, diagrams, follow-ups and executor changes.
+description: Use agx-monitor for scoped Codex tasks in Antigravity, including reviews, implementation, tests and follow-ups.
 ---
 
 # Monitored dispatch
 
 ## Choose the route
+
+The agx-monitor panel currently shows Codex only. For new work use Codex. If a chat has another saved route, select Codex with `set_monitor_executor` before submission. Keep existing tasks on their original executor.
 
 | User intent | Monitor call or option | What to send and what to check |
 | --- | --- | --- |
@@ -25,7 +27,7 @@ Check the current tool list, including when resuming an older chat. Submit and c
 For a listed lazy tool, read its cached schema and use `call_mcp_tool` with the actual ServerName, ToolName and one Arguments object. Parse saved JSON before calling. Omit toolSummary, proof and nested Arguments. Empty input is `{}`. Preserve booleans, integers, lists and answer objects. Example with a sample dispatch ID and the default server:
 
 ```json
-{"ServerName":"antigravity-codex-monitor_monitor","ToolName":"get_dispatch_status","Arguments":{"dispatch_id":"review-1","final_message_limit":200,"include_schedule_control":true}}
+{"ServerName":"agx-monitor_monitor","ToolName":"get_dispatch_status","Arguments":{"dispatch_id":"review-1","final_message_limit":200,"include_schedule_control":true}}
 ```
 
 If a tool is missing from both lists or reported as not enabled, stop that action and check Monitor tool loading. Do not guess a route or substitute another executor. A native tool dropped for budget reasons may also be unavailable through call_mcp_tool.

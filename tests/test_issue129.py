@@ -24,7 +24,7 @@ class TaskPages(unittest.TestCase):
             db.execute("UPDATE jobs SET conversation='ag'")
             db.execute("UPDATE jobs SET status='running',trace=json_set(trace,'$.final_message','') WHERE started<=2")
         for sid in ("thread-0", "thread-1"):
-            data = self.read(1, session_id=sid)
+            data = self.read(5, session_id=sid)
             active = [s for s in data["sessions"] if s["status"] == "running"]
             self.assertEqual(len(active), 2)
             for row in active:
@@ -69,12 +69,12 @@ class TaskPages(unittest.TestCase):
 
     def test_boundaries(self):
         self.seed(123)
-        for n in (123, 101, 100, 99, 51, 50, 49, 16, 15, 14, 2, 1, 0):
+        for n in (123, 101, 100, 99, 51, 50, 49, 16, 15, 14, 11, 10, 9, 2, 1, 0):
             with self.routing.connection(True) as db:
                 db.execute("UPDATE jobs SET conversation='ag'")
                 db.execute("DELETE FROM jobs WHERE started>?", (n,))
             global_view = 14 <= n <= 16
-            size = 15 if global_view else 50
+            size = 10
             keys = []
             for page in range(max(1, (n + size - 1)//size)):
                 state = self.read(page, all_history=global_view)
@@ -93,19 +93,19 @@ class TaskPages(unittest.TestCase):
             db.execute("UPDATE jobs SET conversation='ag'")
         args = dict(session_id="thread-122")
         state = self.read(1, **args)
-        self.assertEqual(len(state["sessions"]), 51)
+        self.assertEqual(len(state["sessions"]), 11)
         self.assertEqual(state["selected_page"], 0)
         with patch.object(self.routing, "job_trace", wraps=self.routing.job_trace) as traces:
-            third = self.read(2, **args)
+            last = self.read(12, **args)
             self.assertEqual([c.args[1]["id"] for c in traces.call_args_list], ["job-122"])
-            self.assertEqual(len(third["deck_keys"]), 23)
+            self.assertEqual(len(last["deck_keys"]), 3)
         with self.routing.connection(True) as db:
             db.execute("UPDATE jobs SET status='running',started=300,updated=301 WHERE id='job-0'")
         held = self.read(1, list_revision=state["list_revision"], **args)
         self.assertFalse(held.get("list_updated"))
         self.assertEqual(held["history_keys"], state["history_keys"])
         self.assertEqual(held["running_target"]["key"][-1], "thread-0")
-        self.assertEqual(held["running_target"]["page"], 2)
+        self.assertEqual(held["running_target"]["page"], 12)
         self.assertEqual(self.read()["history_session_ids"][0], "thread-122")
         with self.routing.connection(True) as db:
             db.execute("""INSERT INTO jobs(id,conversation,prompt,cwd,mode,effort,resume,executor,status,
@@ -122,10 +122,10 @@ class TaskPages(unittest.TestCase):
 
     def test_search_and_deck(self):
         self.seed(70)
-        state = self.read(0, all_history=True, browse_owner="other", query="response 12", deck_page=1)
+        state = self.read(0, all_history=True, browse_owner="other", query="response 12", deck_page=6)
         self.assertEqual(state["history_total"], 1)
         self.assertEqual(state["deck_total"], 68)
-        self.assertEqual(len(state["deck_keys"]), 18)
+        self.assertEqual(len(state["deck_keys"]), 8)
         self.assertEqual(state["history_session_ids"], ["thread-12"])
 
     def test_normal_dsh_without_override_is_visible_only_for_a_started_attempt(self):
@@ -198,7 +198,7 @@ class TaskPages(unittest.TestCase):
         with self.routing.connection(True) as db:
             db.execute("UPDATE jobs SET conversation='ag', prompt=?", ("跨页🙂"*5000,))
             db.execute("UPDATE jobs SET trace=json_set(trace,'$.final_message',?)", ("长答复"*100000,))
-        data = self.read(session_id="thread-0")
+        data = self.read(session_id="thread-0", limit=50)
         self.assertLessEqual(self.server._payload_size(data),750000)
         self.assertEqual(len(data["sessions"]),51)
         self.assertEqual(data["history_session_ids"],[s["session_id"] for s in data["sessions"][:50]])
@@ -213,10 +213,10 @@ class TaskPages(unittest.TestCase):
             self.assertFalse(self.read(last_fingerprint=data["fingerprint"])["changed"])
             self.assertEqual(build.call_count,0)
             with self.routing.connection(True) as db:
-                db.execute("UPDATE jobs SET updated=999 WHERE id='job-2'")
+                db.execute("UPDATE jobs SET updated=999 WHERE id='job-12'")
             updated = self.read()
             self.assertEqual(updated["history_keys"], data["history_keys"])
-            self.assertEqual(next(s for s in updated["sessions"] if s["session_id"] == "thread-2")["updated_ms"], 999)
+            self.assertEqual(next(s for s in updated["sessions"] if s["session_id"] == "thread-12")["updated_ms"], 999)
             self.assertTrue(all(call.kwargs.get("selection") for call in build.call_args_list))
 
     def test_global_poll_ignores_unowned_desktop_writes_but_tracks_its_quota(self):
@@ -575,7 +575,7 @@ class TaskPages(unittest.TestCase):
             db.execute("UPDATE jobs SET status='running',started=700,updated=701 WHERE id='job-1'")
         def verify():
             result = []
-            for i in range(3):
+            for i in range((len(expected) + 9) // 10):
                 page = self.read(i)
                 self.assertEqual(page["history_keys"], page["deck_keys"])
                 result.extend(page["history_session_ids"])
@@ -608,7 +608,7 @@ class TaskPages(unittest.TestCase):
                     conn = HTTPConnection(*http.server_address, timeout=10)
                     try:
                         conn.request("GET", "/api/state?scope=current&conversation_id=ag&preview=1"
-                                     f"&session_id=thread-52&limit=50&page={page}")
+                                     f"&session_id=thread-52&limit=10&page={page}")
                         web = json.load(conn.getresponse())
                     finally:
                         conn.close()

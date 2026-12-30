@@ -5,6 +5,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from panel_fixture import base_panel
 from functools import partial
 from html.parser import HTMLParser
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -83,8 +84,8 @@ class MultiTaskTests(unittest.TestCase):
                 VALUES (?,'room','task','','read-only','low','','dsh','completed',?,?,?,'{}')""",
                 [(f'job-{i}', i, i, i) for i in range(1, 53)])
         for result, count in [
-            (server.open_codex_monitor(conversation_id='room'), 50),
-            (server._route_result(lambda: None, 'room'), 50),
+            (server.open_codex_monitor(conversation_id='room'), 10),
+            (server._route_result(lambda: None, 'room'), 10),
             (server.get_codex_state(conversation_id='room'), 50),
             (server.get_codex_state(conversation_id='room', limit=3), 3),
             (server.get_codex_state(conversation_id='room', all_history=True), 15),
@@ -95,8 +96,8 @@ class MultiTaskTests(unittest.TestCase):
         with server.routing.connection(True) as db:
             db.execute("UPDATE jobs SET conversation='foreign' WHERE started>2")
         page = server.get_codex_state(conversation_id='room', all_history=True, include_conversation_tasks=True).structuredContent
-        self.assertEqual(len(page['history_session_ids']), 15)
-        self.assertEqual(len(page['sessions']), 17)
+        self.assertEqual(len(page['history_session_ids']), 10)
+        self.assertEqual(len(page['sessions']), 12)
         self.assertEqual([s['session_id'] for s in page['sessions'] if s['conversation_id']=='room'], ['job-2','job-1'])
         searched = server.get_codex_state(conversation_id='room', all_history=True, include_conversation_tasks=True,
                                           query='job-48').structuredContent
@@ -189,7 +190,7 @@ assert.equal(activity(),'完成 检查');
     def test_built_sidebar_with_two_executors(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)
-            shutil.copyfile(ROOT/'plugin/ui/app.html', path/'panel.html')
+            (path/'panel.html').write_bytes(base_panel(ROOT/'plugin/ui/app.html'))
             (path/'index.html').write_text(HOST_PAGE, encoding='utf-8')
             server = ThreadingHTTPServer(('127.0.0.1', 0), partial(QuietHandler, directory=directory))
             thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -197,7 +198,7 @@ assert.equal(activity(),'完成 检查');
             try:
                 proc = subprocess.run([
                     chromium(), '--headless', '--disable-gpu', '--disable-background-networking',
-                    '--no-first-run', '--no-sandbox', '--no-proxy-server', '--force-prefers-reduced-motion',
+                    '--no-first-run', '--no-sandbox', '--no-proxy-server', '--use-mock-keychain', '--password-store=basic', '--force-prefers-reduced-motion',
                     '--user-data-dir=' + str(path/'profile'), '--virtual-time-budget=30000', '--dump-dom',
                     f'http://127.0.0.1:{server.server_port}/index.html',
                 ], capture_output=True, encoding='utf-8', errors='replace', timeout=60, check=True)
@@ -333,7 +334,7 @@ async function run(){
   const reading=()=>check(feed.firstElementChild===first && scroll.scrollTop===170 && out.scrollTop===48 &&
     card(codex.session_id).getAttribute('aria-pressed')==='true',['Codex node, selection and scroll',feed.firstElementChild===first,scroll.scrollTop,out.scrollTop,card(codex.session_id).getAttribute('aria-pressed')].join(' '));
   reading();
-  check(lastLimit===50 && !q('#mt-expand-btn').hidden && qa('.mt-card').filter(c=>c.offsetHeight).length===1,'one compact card');
+  check(lastLimit===10 && !q('#mt-expand-btn').hidden && qa('.mt-card').filter(c=>c.offsetHeight).length===1,'one compact card');
   q('#mt-expand-btn').click();
   const deckTop=q('#multi-task-deck').getBoundingClientRect().top;
   scroll.scrollTop=400; check(q('#multi-task-deck').getBoundingClientRect().top===deckTop,'deck pinned'); scroll.scrollTop=170;
@@ -457,7 +458,7 @@ async function run(){
   check(scroll.scrollTop===250 && q('.step-out').scrollTop===48,'reading completed log');
   const solo=job('later','codex',baseline+90000); snapshot.sessions.unshift(solo); await refresh();
   const selected=()=>q('.mt-card.is-selected')?.dataset.sid;
-  check(lastLimit===15 && !card('foreign'),'history limit and isolation');
+  check(lastLimit===10 && !card('foreign'),'history limit and isolation');
   check(qa('.mt-card').length===3 && qa('.mt-card')[0]===card('later') && !q('#mt-expand-btn').hidden,'three including sequential');
   check(selected()===codex.session_id && scroll.scrollTop===250 && q('.step-out').scrollTop===48,'completed log stays selected');
   panel.style.width='340px';

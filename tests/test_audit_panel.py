@@ -7,21 +7,23 @@ import subprocess
 import tempfile
 import threading
 import unittest
+from panel_fixture import base_panel
 
 from test_multitask_ui import chromium, QuietHandler, ResultParser
 
 
-def exercise_panel(panel, page=None):
+def exercise_panel(panel, page=None, *, bundled=False):
+    """Run upstream UI contracts on the base or agx contracts on the complete build."""
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
-        shutil.copyfile(panel, root/"panel.html")
+        (root/"panel.html").write_bytes(panel.read_bytes() if bundled else base_panel(panel))
         (root/"index.html").write_text(PAGE if page is None else page, encoding="utf-8")
         with ThreadingHTTPServer(("127.0.0.1", 0), partial(QuietHandler, directory=directory)) as server:
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
                 result = subprocess.run([chromium(), "--headless", "--disable-gpu", "--disable-background-networking",
-                    "--no-first-run", "--no-proxy-server", "--no-sandbox", "--user-data-dir=" + str(root/"profile"),
+                    "--no-first-run", "--no-proxy-server", "--no-sandbox", "--use-mock-keychain", "--password-store=basic", "--user-data-dir=" + str(root/"profile"),
                     "--virtual-time-budget=40000", "--dump-dom", f"http://127.0.0.1:{server.server_port}/index.html"],
                     capture_output=True, encoding="utf-8", errors="replace", timeout=65, check=True)
             finally:
@@ -44,7 +46,7 @@ class BrowserAudit(unittest.TestCase):
   }
   if(name==='list_codex_models') catalogs++;
 """)
-        self.assertEqual(exercise_panel(panel, prefix + POLLING), "passed")
+        self.assertEqual(exercise_panel(panel, prefix + POLLING, bundled=True), "passed")
 
     def test_export_destination_and_result_actions(self):
         panel = Path(__file__).resolve().parents[1]/"plugin/ui/app.html"

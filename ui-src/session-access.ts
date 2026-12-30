@@ -1,4 +1,4 @@
-import { panelIcon } from './panel-views';
+import { codexOnly, panelIcon } from './panel-views';
 import { syncSelects } from './picker';
 
 type Grant = {scope:string;project:string;full:boolean;children:boolean;revision:string};
@@ -34,7 +34,7 @@ export async function showAccess(en:boolean, request:(data:object)=>Promise<Gran
         <option value="host">${en?'Antigravity chats':'反重力主聊天'}</option>
         <option value="worker">${en?'Dispatched tasks':'派出的任务'}</option>
       </select>
-      <small class="pv-worker-hint" hidden>${en?'Applies to dispatched Codex and DSH tasks.':'适用于派出的 Codex 和 DSH 任务。'}</small>
+      <small class="pv-worker-hint" hidden>${codexOnly ? (en?'Applies to dispatched Codex tasks.':'适用于派出的 Codex 任务。') : en?'Applies to dispatched Codex and DSH tasks.':'适用于派出的 Codex 和 DSH 任务。'}</small>
     </div>
     <div class="pv-field">${en?'Visible sessions':'可读取的会话'}
       <select data-segmented aria-label="${en?'Visible sessions':'可读取的会话'}" id="access-scope" name="scope">

@@ -497,7 +497,7 @@ async function run(){
 }
 run().then(()=>document.body.dataset.result='passed',e=>document.body.dataset.result=String(e.stack));
 </script>"""
-        self.assertEqual(exercise_panel(PLUGIN/"ui/app.html",page),"passed")
+        self.assertEqual(exercise_panel(PLUGIN/"ui/app.html",page, bundled=True),"passed")
 
     def test_child_tabs_target_and_drafts(self):
         prefix = PAGE.split("async function run(){",1)[0].replace("  const name=data.params?.name;",r"""

@@ -119,7 +119,7 @@ class HistoryCleanupTests(unittest.TestCase):
         self.job("old")
         with routing.connection(True) as db:
             db.execute("INSERT INTO routes VALUES ('chat','dsh')")
-        installed = self.root / "host/.gemini/config/plugins/antigravity-codex-monitor"
+        installed = self.root / "host/.gemini/config/plugins/agx-monitor"
         dirs = [self.root / ".gemini/antigravity/brain/chat", self.root / "host/.gemini/antigravity-cli/brain/chat"]
         for directory in dirs:
             directory.mkdir(parents=True)

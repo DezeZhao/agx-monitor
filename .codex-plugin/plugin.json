@@ -1,42 +1,37 @@
 {
-  "name": "antigravity-codex-monitor",
+  "name": "agx-monitor",
   "version": "2.8.15",
-  "description": "Dispatch, steer, and monitor local Codex CLI or DeepSeek Harness tasks with live diffs, event follow-up, and token usage inside Antigravity.",
+  "description": "Dispatch and steer Codex CLI tasks from Antigravity. Monitor commands, diffs, test results and token usage in real time.",
   "license": "MIT",
-  "author": "Lyl101010",
-  "repository": "https://github.com/Lyl101010/antigravity-codex-monitor",
-  "homepage": "https://github.com/Lyl101010/antigravity-codex-monitor",
+  "author": "DezeZhao",
+  "repository": "https://github.com/DezeZhao/agx-monitor",
+  "homepage": "https://github.com/DezeZhao/agx-monitor",
   "keywords": [
     "antigravity",
     "codex",
     "mcp",
     "mcp-app",
     "codex-cli",
-    "monitoring",
-    "deepseek"
+    "monitoring"
   ],
   "skills": "./plugin/skills",
   "interface": {
-    "displayName": "Antigravity Codex Monitor",
-    "developerName": "Lyl101010",
+    "displayName": "agx-monitor",
+    "developerName": "DezeZhao",
     "category": "Development & Workflow",
-    "shortDescription": "Dispatch, steer, and monitor Codex or DSH tasks live in Antigravity.",
-    "longDescription": "Native MCP App side-pane monitor to dispatch, steer mid-turn, answer questions, and watch live commands, diffs, and token usage across Codex CLI and DeepSeek Harness in Antigravity.",
+    "shortDescription": "Dispatch and monitor Codex tasks in Antigravity.",
+    "longDescription": "Run Codex CLI from the Antigravity side panel. Follow live output, review diffs, steer a running task and resume a session in its original workspace.",
     "capabilities": [
-      "Per-conversation Codex CLI and DeepSeek Harness routing",
-      "Live commands, syntax-highlighted file reads, diffs, and token usage",
-      "Mid-turn steer, in-card question replies, and multi-turn session recovery",
-      "Zero-poll event sidecar follow-up and isolated Git worktree concurrency",
-      "Cross-provider model picker, Codex Fast toggle, and DSH subagent controls"
+      "Codex task dispatch and live progress",
+      "File diffs, command logs and token usage",
+      "Mid-turn instructions and in-panel replies",
+      "Session history, project filters and Glance view",
+      "Codex model, reasoning effort and Fast controls"
     ],
-    "websiteURL": "https://github.com/Lyl101010/antigravity-codex-monitor",
-    "privacyPolicyURL": "https://github.com/Lyl101010/antigravity-codex-monitor/blob/main/SECURITY.md",
-    "termsOfServiceURL": "https://github.com/Lyl101010/antigravity-codex-monitor/blob/main/LICENSE",
+    "websiteURL": "https://github.com/DezeZhao/agx-monitor",
+    "privacyPolicyURL": "https://github.com/DezeZhao/agx-monitor/blob/main/SECURITY.md",
+    "termsOfServiceURL": "https://github.com/DezeZhao/agx-monitor/blob/main/LICENSE",
     "logo": "./plugin/assets/logo.svg",
-    "composerIcon": "./plugin/assets/logo.svg",
-    "screenshots": [
-      "./assets/preview-light.png",
-      "./assets/preview-dark.png"
-    ]
+    "composerIcon": "./plugin/assets/logo.svg"
   }
 }

@@ -142,7 +142,7 @@ def launch_spec(args, prompt):
         entry = {k: env["AGCM_" + k.upper()] for k in (
             "dispatch_id", "session_id", "target_root", "mode", "sandbox", "model", "effort", "codex_speed")}
         cli_command = codex_command(cli, allow_custom=True)
-        command = [shell, "-c", 'exec "$@"', "codex-monitor", cli, *cli_args]
+        command = [shell, "-c", 'exec "$@"', "agx-monitor", cli, *cli_args]
     if entry["mode"] == "write" and "--skip-git-repo-check" in cli_args:
         from dispatch_workspace import require_plain_workspace, workspace_path
         require_plain_workspace(workspace_path(entry["target_root"]).resolve())

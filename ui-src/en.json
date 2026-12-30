@@ -606,7 +606,7 @@
   "当前由 {0} 执行": "Running with {0}",
   "正在查看 {0} 历史任务": "Viewing {0} history",
   "（{0}）": " ({0})",
-  "2.x 新增 DeepSeek Harness（DSH）。你可以继续只用 Codex，也可以安装 DSH 后在每个对话中选择执行器。": "Version 2 adds DeepSeek Harness (DSH). Keep using Codex alone or install DSH to choose an executor for each conversation.",
+  "请重新加载 agx-monitor，再打开面板检查 Codex 设置。": "Reload agx-monitor and reopen the panel to check your Codex settings.",
   "新对话的默认模型": "Default model for new chats",
   "当前对话的模型": "Model for this chat",
   "新对话的 {0} 默认模型": "Default {0} model for new chats",

@@ -21,7 +21,7 @@ PLUGIN = Path(__file__).resolve().parents[1]/"plugin"
 sys.path.insert(0, str(PLUGIN))
 import mcp_input
 
-SERVER = "antigravity-codex-monitor_monitor"
+SERVER = "agx-monitor_monitor"
 
 
 def old():

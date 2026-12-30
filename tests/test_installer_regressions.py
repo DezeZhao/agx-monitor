@@ -222,7 +222,7 @@ class InstallerRegressions(unittest.TestCase):
             rules = (target / "rules/AGENTS.md").read_bytes()
             self.assertIn(b"../monitor-dispatch/SKILL.md", alias.read_bytes())
             self.assertIn(b"monitor-dispatch", rules)
-            for feature in ("antigravity-codex-monitor_monitor", "continue_monitor_dispatch", "event", "timer",
+            for feature in ("agx-monitor_monitor", "continue_monitor_dispatch", "event", "timer",
                             "low", "medium", "high", "xhigh", "max", "ultra", "persistent"):
                 self.assertIn(feature.encode(), workflow)
             legacy.parent.mkdir(parents=True)
@@ -347,7 +347,7 @@ class InstallerRegressions(unittest.TestCase):
                 installed = overlay.read_bytes()
                 self.assertEqual(installed.count(b"antigravity-monitor-workspaces"), 1)
                 if "[" in source:
-                    self.assertIn(b"[ # BEGIN antigravity-codex-monitor", installed)
+                    self.assertIn(b"[ # BEGIN agx-monitor", installed)
                 if "..." in source:
                     self.assertLess(installed.index(b"antigravity-monitor-workspaces"), installed.index(b"..."))
                 dsh_groups.configure_desktop(self.target)
@@ -369,10 +369,10 @@ class InstallerRegressions(unittest.TestCase):
             "  config:\n"
             "    provider: dsh-opencode-go\n"
             "    model: deepseek-v4.1-flash\n"
-            "# BEGIN antigravity-codex-monitor workspace groups\n"
+            "# BEGIN agx-monitor workspace groups\n"
             "- insert:\n"
             "    - id: antigravity-monitor-workspaces\n"
-            "      name: \"C:/Users/example/.gemini/config/plugins/antigravity-codex-monitor/scripts/\\\n"
+            "      name: \"C:/Users/example/.gemini/config/plugins/agx-monitor/scripts/\\\n"
             "        dsh-workspaces.mjs\"\n"
             "      inject: [ workspaceRegistry, sessionController ]\n"
             "- id: plugin-market\n"
@@ -385,7 +385,7 @@ class InstallerRegressions(unittest.TestCase):
             "  config:\n"
             "    proxyURL: http://127.0.0.1:7897\n"
             "\n"
-            "# END antigravity-codex-monitor workspace groups\n"
+            "# END agx-monitor workspace groups\n"
         )
         overlay.write_text(source, encoding="utf-8")
         dsh_groups.configure_desktop(self.target)
@@ -413,7 +413,7 @@ class InstallerRegressions(unittest.TestCase):
         # Shared - insert list, entry placed before - insert, and reordered fields.
         cases = (
             (
-                "# BEGIN antigravity-codex-monitor workspace groups\n"
+                "# BEGIN agx-monitor workspace groups\n"
                 "- id: before-monitor\n"
                 "  config:\n"
                 "    id: antigravity-monitor-workspaces\n"
@@ -423,11 +423,11 @@ class InstallerRegressions(unittest.TestCase):
                 "      inject: [workspaceRegistry, sessionController]\n"
                 "    - id: custom-sidebar\n"
                 "      name: \"C:/custom/sidebar.mjs\"\n"
-                "# END antigravity-codex-monitor workspace groups\n",
+                "# END agx-monitor workspace groups\n",
                 ["- id: before-monitor", "id: antigravity-monitor-workspaces", "- id: custom-sidebar"],
             ),
             (
-                "# BEGIN antigravity-codex-monitor workspace groups\n"
+                "# BEGIN agx-monitor workspace groups\n"
                 "- insert:\n"
                 "    - name: \"C:/old/host.mjs\"\n"
                 "      id: \"antigravity-monitor-workspaces\"\n"
@@ -435,14 +435,14 @@ class InstallerRegressions(unittest.TestCase):
                 "        - workspaceRegistry\n"
                 "        - sessionController\n"
                 "- id: after-monitor\n"
-                "# END antigravity-codex-monitor workspace groups\n",
+                "# END agx-monitor workspace groups\n",
                 ["- id: after-monitor"],
             ),
             (
-                "[ # BEGIN antigravity-codex-monitor workspace groups (flow)\n"
+                "[ # BEGIN agx-monitor workspace groups (flow)\n"
                 "{\"insert\": [{\"id\": \"antigravity-monitor-workspaces\", \"name\": \"C:/old/host.mjs\"}, {\"id\": \"peer\"}]},\n"
                 "{\"id\": \"user-flow\"},\n"
-                "# END antigravity-codex-monitor workspace groups (flow)\n"
+                "# END agx-monitor workspace groups (flow)\n"
                 "]\n",
                 ['{"id": "peer"}', '{"id": "user-flow"}'],
             ),
@@ -465,10 +465,10 @@ class InstallerRegressions(unittest.TestCase):
         overlay = self.terminal_dsh / "profiles/desktop/cordis.patch.yml"
         overlay.parent.mkdir(parents=True)
         for body in (
-            '[\n  # BEGIN antigravity-codex-monitor workspace groups (flow)\n'
+            '[\n  # BEGIN agx-monitor workspace groups (flow)\n'
             '  { "insert": [\n   { "id": "antigravity-monitor-workspaces",\n'
             '     "name": "C:/old/scripts/monitor-view/host.mjs" }\n  ] },\n'
-            '  { id: plugin-market } # peer\n] # END antigravity-codex-monitor workspace groups (flow)\n',
+            '  { id: plugin-market } # peer\n] # END agx-monitor workspace groups (flow)\n',
             '- insert: [{id: antigravity-monitor-workspaces, name: /monitor-view/host.mjs}, {id: plugin-market}] # peer\n',
             '- insert:\n    - id: antigravity-monitor-workspaces\n      name: /monitor-view/host.mjs\n'
             '    # peer\n    - id: plugin-market\n',

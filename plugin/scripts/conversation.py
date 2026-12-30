@@ -53,7 +53,7 @@ def upgrade_input(server_name, conversation, args):
         return
 
 
-def bind(event, server_name='antigravity-codex-monitor_monitor'):
+def bind(event, server_name='agx-monitor_monitor'):
     allow = {"decision": "allow"}
     call = event.get("toolCall") or {}
     name = str(call.get("name", ""))

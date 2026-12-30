@@ -308,7 +308,7 @@
   "更新后的版本验收失败": "Updated version failed verification.",
   "安装器响应超时，请核对本机版本后重试": "Installer timed out. Check the installed version and retry.",
   "读取 Codex 续跑速度配置超时，请重试": "Timed out reading Codex resume speed settings. Try again.",
-  "2.x 新增 DeepSeek Harness（DSH）。你可以继续只用 Codex，也可以安装 DSH 后在每个对话中选择执行器。": "Version 2 adds DeepSeek Harness (DSH). Keep using Codex alone or install DSH to choose an executor for each conversation.",
+  "请重新加载 agx-monitor，再打开面板检查 Codex 设置。": "Reload agx-monitor and reopen the panel to check your Codex settings.",
   "原生会话": "Native session",
   "工作目录": "Working directory",
   "不支持的界面语言": "Unsupported panel language",

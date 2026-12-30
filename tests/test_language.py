@@ -87,7 +87,7 @@ class LanguageTests(unittest.TestCase):
     return reply({installed_version:'2.5.0',reload_required:true});
   }
   if(name==='check_monitor_update')return reply(""")
-        self.assertEqual(exercise_panel(ROOT/"plugin/ui/app.html", setup + INTERRUPTED), "passed")
+        self.assertEqual(exercise_panel(ROOT/"plugin/ui/app.html", setup + INTERRUPTED, bundled=True), "passed")
 
 
 HISTORY_CHOICES = r'''

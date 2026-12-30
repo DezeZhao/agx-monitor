@@ -1,3 +1,4 @@
+import { codexOnly, hiddenProvider } from './panel-views';
 import { tr } from './language';
 import type { UpdateState } from './updates';
 
@@ -239,6 +240,12 @@ export function wireToolLoading() {
   get('back').onclick = () => { showPage(false); get('recover').focus({preventScroll: true}); };
   return {
     update(next: Loading) {
+      if (codexOnly && next) {
+        next = {...next};
+        for (const group of groups) {
+          next[group] = next[group]?.filter(id => !hiddenProvider(id) && id !== 'open_codex_monitor_batch' && id !== 'set_monitor_executor');
+        }
+      }
       if (JSON.stringify(loading) === JSON.stringify(next)) return;
       loading = next;
       if (dialog.open) draw();

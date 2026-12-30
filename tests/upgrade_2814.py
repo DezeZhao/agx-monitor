@@ -12,7 +12,7 @@ import zipfile
 
 REPO = Path(__file__).resolve().parents[1]
 BASE = "74306095a016231afc9f843202bf8e82a6ef2aa1"
-NAME = "antigravity-codex-monitor"
+NAME = "agx-monitor"
 PERSONAL = "\ufeff---\r\ntrigger: always_on\r\n---\r\n仅按点名派单。\r\n".encode()
 
 # Run these probes from the installed copy. A local file or import from the

@@ -388,7 +388,7 @@ stop();console.log(JSON.stringify(seen));"""
     def test_hook_binds_direct_and_wrapped_control_tools(self):
         bind = runpy.run_path(str(ROOT / "plugin/scripts/conversation.py"))["bind"]
         pattern = json.loads((ROOT / "plugin/hooks.json").read_bytes())["monitor-conversation"]["PreToolUse"][0]["matcher"]
-        owner = "antigravity-codex-monitor_monitor"
+        owner = "agx-monitor_monitor"
         for tool in ("steer_monitor_dispatch","cancel_monitor_dispatch"):
             self.assertRegex("mcp_"+owner+"_"+tool,pattern)
             args = dict(ServerName=owner,ToolName=tool,Arguments='{"conversation_id":"stale"}')

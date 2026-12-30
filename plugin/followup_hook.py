@@ -335,7 +335,7 @@ def remove_owned_json(path, field, dispatch):
 def remove_receipts(db, group):
     # Called under the job writer lock. Take the watch lock in the same order as timer registration.
     roots = set(run_models.brain_roots())
-    if tuple(ROOT.parts[-4:]) == (".gemini", "config", "plugins", "antigravity-codex-monitor"):
+    if tuple(ROOT.parts[-4:]) == (".gemini", "config", "plugins", "agx-monitor"):
         roots.update(ROOT.parents[2] / product / "brain" for product in ("antigravity", "antigravity-cli"))
     by_owner = {}
     for dispatch, entry in group.items():

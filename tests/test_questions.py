@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import unittest
+from panel_fixture import base_panel
 from unittest.mock import patch
 
 import test_continue_dispatch as continuation
@@ -358,7 +359,7 @@ class QuestionTests(unittest.TestCase):
         self.ask()
         self.active("peer", "dsh")
         self.ask("peer", reply_route="dsh_bridge", source="dsh_question")
-        page = (PLUGIN / "ui/app.html").read_bytes()
+        page = base_panel(PLUGIN / "ui/app.html")
         exercise = """<script>
         async function exercise() {
           const q=s=>document.querySelector(s), all=s=>[...document.querySelectorAll(s)];
@@ -426,7 +427,7 @@ class QuestionTests(unittest.TestCase):
             thread.start()
             try:
                 proc = subprocess.run([chromium(), "--headless", "--disable-gpu", "--disable-background-networking",
-                    "--no-first-run", "--no-sandbox", "--no-proxy-server", "--user-data-dir=" + str(self.root/"profile"),
+                    "--no-first-run", "--no-sandbox", "--no-proxy-server", "--use-mock-keychain", "--password-store=basic", "--user-data-dir=" + str(self.root/"profile"),
                     "--virtual-time-budget=30000", "--dump-dom", f"http://127.0.0.1:{server.server_port}/"],
                     capture_output=True, encoding="utf-8", errors="replace", timeout=60, check=True)
             finally:
@@ -447,13 +448,13 @@ class QuestionTests(unittest.TestCase):
         server = monitor_tests.MonitorTests.load_server(self)
         name = "reply_to_monitor_question"
         self.assertIn(name, server.mcp.tools)
-        self.assertLessEqual(len("mcp_antigravity-codex-monitor_monitor_" + name), 64)
+        self.assertLessEqual(len("mcp_agx-monitor_monitor_" + name), 64)
         self.assertEqual(server.mcp.tools[name][2]["ui"]["visibility"], ["model", "app"])
         matcher = json.loads((PLUGIN / "hooks.json").read_text())["monitor-conversation"]["PreToolUse"][0]["matcher"]
-        self.assertTrue(re.search(matcher, "mcp_antigravity-codex-monitor_monitor_" + name))
+        self.assertTrue(re.search(matcher, "mcp_agx-monitor_monitor_" + name))
         bind = monitor_tests.load("bind_question_tool", PLUGIN / "scripts/conversation.py").bind
         overwritten = bind({"conversationId": "chat", "toolCall": {"name": "call_mcp_tool",
-            "args": {"ServerName": "antigravity-codex-monitor_monitor", "ToolName": name, "Arguments": {"conversation_id": "other"}}}})
+            "args": {"ServerName": "agx-monitor_monitor", "ToolName": name, "Arguments": {"conversation_id": "other"}}}})
         self.assertEqual(overwritten["overwrite"]["Arguments"]["conversation_id"], "chat")
         body = dict(conversation_id="chat", dispatch_id="first", question_id="form", reply_id="reply", answers=self.answers)
         self.assertTrue(server.reply_to_monitor_question(**dict(body, conversation_id="other")).isError)

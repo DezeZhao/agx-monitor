@@ -161,7 +161,7 @@ async def native_requests(command, launch_dir, env=None):
 
     try:
         await request(1, "initialize", {"clientInfo": {"name": "antigravity-monitor",
-                                                      "title": "Codex Monitor", "version": "1"}})
+                                                      "title": "agx-monitor", "version": "1"}})
         await send({"method": "initialized"})
         yield request
     finally:

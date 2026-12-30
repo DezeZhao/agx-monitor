@@ -66,7 +66,7 @@ def check_host(target, local, workspace=None):
     try:
         home = Path.home()
         root = home.resolve()/".gemini"
-        expected = root/"config/plugins/antigravity-codex-monitor"
+        expected = root/"config/plugins/agx-monitor"
         if target != expected or expected.resolve() != expected or local["status"] != "config_only":
             return {"status": "profile_unknown"}
     except (OSError, RuntimeError):

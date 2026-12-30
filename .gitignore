@@ -18,3 +18,5 @@ plugin/mcp_config.json
 
 /plugin/rules/AGENTS.local.md
 /plugin/rules/monitor-on-demand.md
+
+/ui-patch/backups/

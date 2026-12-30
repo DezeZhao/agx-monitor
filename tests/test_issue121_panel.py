@@ -74,7 +74,7 @@ class FocusedPanel(unittest.TestCase):
     def test_route_and_search_are_independent_of_browse_owner(self):
         self.seed(22)
         data = self.server.get_codex_state(conversation_id="ag", all_history=True, include_conversation_tasks=True,
-            browse_owner="other", limit=3, query="response 1").structuredContent
+            browse_owner="other", deck_page=1, limit=3, query="response 1").structuredContent
         self.assertEqual(data["conversation_id"], "ag")
         self.assertEqual(len(data["history_keys"]), 3)
         self.assertTrue(any(s.get("conversation_id") == "other" and s["session_id"] == "thread-2"
@@ -96,7 +96,7 @@ class FocusedPanel(unittest.TestCase):
             self.assertEqual(result["history_page"], page)
             self.assertEqual(result["history_more"], page < 2)
             self.assertIn("thread-0", [s["session_id"] for s in result["sessions"]])
-            self.assertIn("thread-20", [s["session_id"] for s in result["sessions"]])
+            self.assertIn("thread-30", [s["session_id"] for s in result["sessions"]])
             seen.extend(result["history_session_ids"])
         self.assertEqual(seen, [f"thread-{i}" for i in reversed(range(40))])
         match = self.server.get_codex_state(conversation_id="ag", all_history=True, limit=4,
@@ -392,7 +392,7 @@ async function run(){
 }
 run().then(()=>document.body.dataset.result='passed',e=>document.body.dataset.result=String(e.stack));
 </script>"""
-        self.assertEqual(exercise_panel(PANEL,page),"passed")
+        self.assertEqual(exercise_panel(PANEL,page, bundled=True),"passed")
 
     def test_child_dock_remains_visible_and_refreshes_read_only_states(self):
         prefix = PAGE.split("async function run(){", 1)[0].replace("  const name=data.params?.name;", r"""

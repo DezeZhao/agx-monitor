@@ -235,7 +235,7 @@ class RecoveryTests(unittest.TestCase):
         self.assertEqual(receive(2), {'legacy': True, 'done': True})
         self.assertIn('open_codex_monitor', {t['name'] for t in receive(3)['tools']})
         self.assertEqual((self.target/'called').read_text(), 'called\n')
-        send('resources/read', 4, {'uri': 'ui://antigravity-codex-monitor/app.html'})
+        send('resources/read', 4, {'uri': 'ui://agx-monitor/app.html'})
         self.assertEqual(receive(4)['contents'][0]['text'], (ROOT/'plugin/ui/app.html').read_text(encoding='utf-8'))
         self.assertIsNone(process.poll())
         self.check()

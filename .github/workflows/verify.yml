@@ -200,7 +200,7 @@ jobs:
       - name: Verify tool loading, upgrade, rollback and reinstall from the candidate ZIP
         run: |
           python scripts/package_release.py HEAD "$RUNNER_TEMP/packages"
-          python -u tests/upgrade_2815.py "$RUNNER_TEMP/packages/antigravity-codex-monitor-v2.8.15.zip"
+          python -u tests/upgrade_2815.py "$RUNNER_TEMP/packages/agx-monitor-v2.8.15.zip"
       - name: Verify dispatch stop, writes, retries and real resume deadlines
         if: success() || failure()
         run: |

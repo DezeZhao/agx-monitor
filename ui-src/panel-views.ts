@@ -1,5 +1,10 @@
 import { tr, language } from './language';
 
+// The optional agx stylesheet selects the UI profile. The base panel retains both executors.
+export const codexOnly = typeof getComputedStyle === 'function'
+  && getComputedStyle(document.documentElement).getPropertyValue('--agy-codex-only').trim() === '1';
+export const hiddenProvider = (label: string) => codexOnly && /deepseek|dsh/i.test(label);
+
 const paths = {
   clock: 'M12 7v5l3 2m6-2a9 9 0 1 1-9-9 9 9 0 0 1 9 9Z',
   goal: 'M21 12a9 9 0 1 1-9-9m5 9a5 5 0 1 1-5-5m0 5 8-8m-3-1v4h4',
@@ -23,7 +28,8 @@ export function panelIcon(key: keyof typeof paths) {
 }
 
 export function wireDefaultPages(dialog: HTMLDialogElement) {
-  const tabs = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-default-tab]'));
+  const tabs = Array.from(dialog.querySelectorAll<HTMLButtonElement>('[data-default-tab]'))
+    .filter(tab => !codexOnly || tab.dataset.defaultTab !== 'dsh');
   const body = dialog.querySelector<HTMLElement>('#defaults-body')!;
   const subtitle = dialog.querySelector<HTMLElement>('.pv-head small')!;
   const hints = ['管理派单方式和 Git 工作区', '传输模式适用于所有对话', '管理回执、模型与任务执行'];

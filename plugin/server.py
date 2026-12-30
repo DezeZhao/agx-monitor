@@ -40,6 +40,7 @@ from pydantic import Field
 import dispatch_status
 import dsh_options
 import event_followup
+from history_page import PANEL_PAGE_SIZE
 from followup_hook import receipt_filename
 import model_catalog
 import conversation_delete
@@ -61,7 +62,7 @@ except ImportError:
 
 PLUGIN_ROOT = pathlib.Path(__file__).resolve().parent
 APP_HTML_PATH = PLUGIN_ROOT / "ui" / "app.html"
-APP_URI = "ui://antigravity-codex-monitor/app.html"
+APP_URI = "ui://agx-monitor/app.html"
 HTTP_PORT = 18423
 
 def _start_embedded_http_server() -> None:
@@ -70,7 +71,7 @@ def _start_embedded_http_server() -> None:
         server = dashboard_server_loader.ThreadingHTTPServer(
             ("127.0.0.1", HTTP_PORT), dashboard_server_loader.DashboardHandler
         )
-        t = threading.Thread(target=server.serve_forever, daemon=True, name="codex-monitor-http")
+        t = threading.Thread(target=server.serve_forever, daemon=True, name="agx-monitor-http")
         t.start()
         # The HTTP client can request all history without ever opening the MCP
         # panel. Defer disk access until after binding and keep startup nonblocking.
@@ -86,8 +87,8 @@ PANE_META = {
     "ui": {"resourceUri": APP_URI},
     "com.google.antigravity/ui": {
         "entrypoints": [
-            {"type": "aux_pane", "title": "antigravity-codex-monitor"},
-            {"type": "global", "title": "antigravity-codex-monitor"},
+            {"type": "aux_pane", "title": "agx-monitor"},
+            {"type": "global", "title": "agx-monitor"},
         ]
     },
 }
@@ -142,7 +143,8 @@ class MonitorServer(_MCPServer):
 
 
 mcp = MonitorServer(
-    "antigravity-codex-monitor",
+    "agx-monitor",
+    title="agx-monitor",
     instructions=(
         "Monitor dispatches local Codex and DSH tasks from Antigravity and reports their progress. "
         "Use the current tool list. For a listed native tool, pass named fields or only Arguments (object or JSON text). "
@@ -186,14 +188,16 @@ def _fingerprint(limit, session_id, dispatch_id, context=None, conversation="", 
     return hashlib.sha256(json.dumps([limit, session_id, dispatch_id, stamp, context]).encode("ascii")).hexdigest()
 
 
-def _state_limit(limit, conversation):
+def _state_limit(limit, conversation, paged=False):
+    if paged and limit is None:
+        return PANEL_PAGE_SIZE
     return (50 if conversation else 15) if limit is None else limit
 
 
 def _compact_state(limit: int | None = None, max_bytes: int | None = None, *, session_id="", dispatch_id="",
                    fingerprint="", opened_at_ms=None, context=None, conversation="", query="", empty=False, deck_conversation="",
                    preview_history=False, history_page=None, paging=None, stamp="") -> dict:
-    limit = _state_limit(limit, conversation)
+    limit = _state_limit(limit, conversation, history_page is not None or paging is not None)
     args = {"include_session_id": session_id, "include_dispatch_id": dispatch_id} if session_id or dispatch_id else {}
     if preview_history:
         args["preview_history"] = True
@@ -245,7 +249,7 @@ def _state_error(exc):
 
 @mcp.tool(
     name="open_codex_monitor",
-    title="antigravity-codex-monitor",
+    title="agx-monitor",
     description=(
         "Omit prompt to open panel or change followup_mode by dispatch_id. New Codex/DSH task needs prompt + "
         "fresh dispatch_id. If switching, call set_monitor_executor first. Stop on failure. See "
@@ -330,7 +334,7 @@ def open_codex_monitor(
     sessions = state.get("sessions", [])
     running = state.get("deck_status_counts", {}).get("running", sum(1 for s in sessions if s.get("status") == "running"))
     latest_model = sessions[0].get("model", "-") if sessions else "-"
-    summary = f"Codex Monitor ready ({state.get('deck_total', len(sessions))} session(s), {running} running, latest model: {latest_model})."
+    summary = f"agx-monitor ready ({state.get('deck_total', len(sessions))} session(s), {running} running, latest model: {latest_model})."
     return CallToolResult(
         content=[TextContent(type="text", text=summary)],
         structuredContent=state,
@@ -437,7 +441,7 @@ def continue_monitor_dispatch(
 
 
 STEER_DISPATCH_TOOL = "steer_monitor_dispatch"
-if len("mcp_antigravity-codex-monitor_monitor_" + STEER_DISPATCH_TOOL) > 64:
+if len("mcp_agx-monitor_monitor_" + STEER_DISPATCH_TOOL) > 64:
     raise ValueError("Monitor steer dispatch tool exceeds the host name limit")
 
 
@@ -478,7 +482,7 @@ def steer_monitor_dispatch(
 
 
 QUESTION_REPLY_TOOL = "reply_to_monitor_question"
-if len("mcp_antigravity-codex-monitor_monitor_" + QUESTION_REPLY_TOOL) > 64:
+if len("mcp_agx-monitor_monitor_" + QUESTION_REPLY_TOOL) > 64:
     raise ValueError("Monitor question reply tool exceeds the host name limit")
 
 
@@ -743,6 +747,7 @@ def get_codex_state(
     preview_history: Annotated[bool, Field(description="Return lightweight closed history items outside the focused session.")] = False,
     overview_owner: Annotated[str, Field(description="Preferred chat in the unbound overview when no task needs a choice.")] = "",
     browse_owner: Annotated[str, Field(description="Read-only task list to include in All history, independent of the host chat.")] = "",
+    codex_only: Annotated[bool, Field(description="Show only Codex tasks in the paged panel.")] = False,
     history_page: Annotated[int | None, Field(description="Zero-based history page. Selection and active chat cards stay visible.", ge=0, le=999999)] = None,
     deck_page: Annotated[int, Field(description="Chat card page in search or all history, zero-based.", ge=0, le=999999)] = 0,
     list_revision: Annotated[str, Field(description="Ordered list revision to retain while browsing later pages.", max_length=32)] = "",
@@ -763,7 +768,7 @@ def get_codex_state(
             cid = conversation_id or (routing.overview_conversation(overview_owner) if all_history else "")
             context = _panel_context(cid, cwd) or {}
             scope = "" if all_history else cid
-            limit = _state_limit(limit, scope)
+            limit = _state_limit(limit, scope, history_page is not None or include_conversation_tasks)
             query = query.strip()[:240]
             context["language"] = preferred_language()
             context["history_scope"] = "all" if all_history else "current"
@@ -777,7 +782,7 @@ def get_codex_state(
             runtime = updates.monitor.runtime_state(poll=True)
             if history_page is not None:
                 context["history_page"] = history_page
-            paging = (dict(deck_page=deck_page, list_revision=list_revision, anchor=anchor,
+            paging = (dict(codex_only=codex_only, deck_page=deck_page, list_revision=list_revision, anchor=anchor,
                            focus_executor=focus_executor, focus_owner=focus_owner)
                       if history_page is not None or include_conversation_tasks else None)
             changes = {}
@@ -1820,7 +1825,7 @@ def set_monitor_executor(
 
 @mcp.resource(
     APP_URI,
-    name="Codex Monitor UI",
+    name="agx-monitor UI",
     mime_type="text/html;profile=mcp-app",
     meta={"ui": {"prefersBorder": False}},
 )

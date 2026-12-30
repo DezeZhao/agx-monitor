@@ -338,7 +338,10 @@ class ExecutableTests(unittest.TestCase):
             bundle = self.root / "Tools" / (name + ".app")
             cli = self.make_cli(bundle / "Contents/Resources" / relative)
             result = subprocess.CompletedProcess([], 0, str(bundle) + "\n", "")
-            with patch.object(sys, "platform", "darwin"), patch.object(subprocess, "run", return_value=result) as lookup:
+            # A system Homebrew CLI would otherwise win before Launch Services is queried.
+            real_file = os.path.isfile
+            with patch.object(sys, "platform", "darwin"), patch.object(subprocess, "run", return_value=result) as lookup, \
+                    patch.object(os.path, "isfile", side_effect=lambda path: Path(path).is_relative_to(self.root) and real_file(path)):
                 self.assertEqual(executables.executable(name), str(cli))
                 self.assertIn("URLForApplicationWithBundleIdentifier", lookup.call_args.args[0][-1])
 

@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
     with zipfile.ZipFile(old) as bundle:bundle.extractall(temp)
     old=temp/'old'
     new=temp/z.stem
-    target=temp/'.gemini/config/plugins/antigravity-codex-monitor'
+    target=temp/'.gemini/config/plugins/agx-monitor'
     def invoke(cwd,*args):
         p=subprocess.run([sys.executable,*args],cwd=cwd,env=env,capture_output=True,encoding='utf8',errors='replace',timeout=95)
         if p.returncode:

@@ -271,7 +271,7 @@ class Batch(unittest.TestCase):
             self.assertEqual(result["counts"],{"accepted":end-start})
             if end in (51,101,123):
                 keys=set()
-                for page in range((end+49)//50):
+                for page in range((end+9)//10):
                     data=self.server.get_codex_state(conversation_id="chat",history_page=page,deck_page=page,
                         session_id="part-0",include_conversation_tasks=True,preview_history=True).structuredContent
                     self.assertEqual(data["deck_total"],end)
@@ -321,7 +321,7 @@ class Batch(unittest.TestCase):
         self.assertFalse(self.sql("PRAGMA foreign_key_check"))
 
     def test_batch_transcript(self):
-        args=dict(ServerName="antigravity-codex-monitor_monitor",ToolName=batch.NAME,
+        args=dict(ServerName="agx-monitor_monitor",ToolName=batch.NAME,
                   Arguments=json.dumps(dict(tasks=self.tasks(2))))
         self.assertEqual(run_models._dispatch_ids(dict(name="call_mcp_tool",args=args)),("part-0","part-1"))
         args["ServerName"]="unrelated"
@@ -337,7 +337,7 @@ class Activity(unittest.TestCase):
         with routing.connection(True) as db:
             db.execute("UPDATE jobs SET conversation='ag',status='running',trace=json_set(trace,'$.final_message','')")
         def get(fp=""):
-            return self.server.get_codex_state(conversation_id="ag",history_page=0,session_id="thread-0",
+            return self.server.get_codex_state(conversation_id="ag",history_page=0,limit=38,session_id="thread-0",
                 dispatch_id="job-0",last_fingerprint=fp,include_conversation_tasks=True,preview_history=True).structuredContent
         initial=get()
         self.assertEqual(len(initial["sessions"]),38)

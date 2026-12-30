@@ -26,7 +26,7 @@ else:
     from dispatch_log import locked, retry_sharing
 
 
-NAME = 'antigravity-codex-monitor'
+NAME = 'agx-monitor'
 PENDING = '.monitor-pending-update'
 BOOT_DIR = '_monitor_boot'
 BACKUP = BOOT_DIR + '/pending.bak'

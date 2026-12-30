@@ -1,3 +1,4 @@
+import { hiddenProvider } from './panel-views';
 import { wireToolLoading } from './tool-loading';
 import { language, tr } from './language';
 type Notice = {from_version: string; to_version: string; message: string; message_key?: string};
@@ -154,8 +155,8 @@ export function wireUpdates(call: Call) {
     document.getElementById('release-title')!.textContent = version ? 'v' + version
       : cli?.has_update ? 'v' + cli.latest : 'Codex CLI';
     const link = document.getElementById('release-link') as HTMLAnchorElement;
-    if (version) link.href = 'https://github.com/Lyl101010/antigravity-codex-monitor/releases/tag/v' + encodeURIComponent(version);
-    const highlights = version ? (state.localized_highlights?.[language] ?? state.release_highlights ?? []) : [];
+    if (version) link.href = 'https://github.com/DezeZhao/agx-monitor/releases/tag/v' + encodeURIComponent(version);
+    const highlights = version ? (state.localized_highlights?.[language] ?? state.release_highlights ?? []).filter(text => !hiddenProvider(text)) : [];
     notes.replaceChildren(...highlights.map(text => {
       const item = document.createElement('li');
       item.textContent = text;
@@ -206,7 +207,8 @@ export function wireUpdates(call: Call) {
     migration.hidden = !notice;
     if (notice) {
       migrationTitle.textContent = tr("Monitor 已从 v{0} 升级到 v{1}", notice.from_version, notice.to_version);
-      migrationBody.textContent = tr(notice.message_key || notice.message);
+      const message = tr(notice.message_key || notice.message);
+      migrationBody.textContent = hiddenProvider(message) ? '' : message;
     }
     const available = state.available_version;
     bar.hidden = !actionError && !state.reload_required && !waiting && !installing;

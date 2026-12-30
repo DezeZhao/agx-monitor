@@ -23,9 +23,9 @@ from plugin.dispatch_log import retry_sharing, worker_alive
 from plugin.codex_paths import codex_home, dsh_home, monitor_env, monitor_connection
 
 ROOT = Path(__file__).resolve().parent
-DEFAULT_TARGET = Path.home() / '.gemini/config/plugins/antigravity-codex-monitor'
-APP_URI = 'ui://antigravity-codex-monitor/app.html'
-PLUGIN_NAME = 'antigravity-codex-monitor'
+DEFAULT_TARGET = Path.home() / '.gemini/config/plugins/agx-monitor'
+APP_URI = 'ui://agx-monitor/app.html'
+PLUGIN_NAME = 'agx-monitor'
 
 from plugin.mcp_input import MODEL_TOOLS
 
@@ -602,7 +602,7 @@ def install_locked(args, target, config=None, *, protected=()):
             handler['command'] = hook_command(command)
         if app_install:
             rule = hooks['monitor-conversation']['PreToolUse'][0]
-            rule['matcher'] = rule['matcher'].replace('(antigravity.codex.monitor|monitor)', '(' + owner.replace('-', '.') + '|monitor)')
+            rule['matcher'] = rule['matcher'].replace('(agx.monitor|monitor)', '(' + owner.replace('-', '.') + '|monitor)')
         hooks_path.write_text(json.dumps(hooks, indent=2)+'\n', encoding='utf-8')
         if os.name != 'nt':
             (staged/'scripts/run-codex.sh').chmod(0o755)
@@ -738,7 +738,7 @@ def verify(args):
                     'confirm_monitor_dispatch', 'continue_monitor_dispatch', 'steer_monitor_dispatch', 'reply_to_monitor_question', 'set_monitor_executor', 'set_codex_dispatch_speed',
                     'notify_conversation','respond_to_dsh_delegation','list_codex_sessions', 'list_dsh_sessions', 'read_session', 'list_dsh_workspaces', 'manage_dsh_workspace',
                     'list_dsh_models', 'list_codex_models', 'check_monitor_update', 'install_monitor_update', 'dismiss_monitor_upgrade'} | panel_tools
-        invalid = [name for name in names if len("mcp_antigravity-codex-monitor_monitor_" + name) > 64]
+        invalid = [name for name in names if len("mcp_agx-monitor_monitor_" + name) > 64]
         if invalid:
             raise RuntimeError(localize('MCP 工具名称超出 Antigravity 的长度限制：') + ", ".join(sorted(invalid)))
         if not required <= names:
@@ -849,6 +849,22 @@ def uninstall_locked(target):
     return {'uninstalled':str(target), 'warning':warning}
 
 
+def display_receipt(result):
+    """Limit the interactive summary to Codex. Keep --json and the tool registry complete."""
+    hidden = {name for name in MODEL_TOOLS if 'dsh' in name} | {
+        'open_codex_monitor_batch', 'set_monitor_executor',
+    }
+    def visible(value):
+        if isinstance(value, dict):
+            return {k: visible(v) for k, v in value.items()
+                    if k not in ('dsh', 'dsh_desktop_groups') and k not in hidden}
+        if isinstance(value, list):
+            return [visible(v) for v in value if not isinstance(v, str) or
+                    (v not in hidden and '_dsh_' not in v)]
+        return value
+    return visible(result)
+
+
 def main(argv=None):
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument('--target-dir', type=Path, default=DEFAULT_TARGET)
@@ -872,8 +888,8 @@ def main(argv=None):
         if name == 'tools':
             modes = sub.add_mutually_exclusive_group(required=True)
             modes.add_argument('--mode', choices=tool_loading.MODES)
-            modes.add_argument('--enable', choices=MODEL_TOOLS, help='Preload one tool')
-            modes.add_argument('--disable', choices=MODEL_TOOLS, help='Load one tool lazily')
+            modes.add_argument('--enable', choices=MODEL_TOOLS, metavar='TOOL', help='Preload one tool')
+            modes.add_argument('--disable', choices=MODEL_TOOLS, metavar='TOOL', help='Load one tool lazily')
             modes.add_argument('--undo', action='store_true', help='Undo the last loading change')
             sub.add_argument('--apply', action='store_true', help='Write the change. Default is preview only.')
         for action in common._actions:
@@ -895,6 +911,7 @@ def main(argv=None):
         if args.json:
             print(json.dumps(result))  # A machine-readable receipt must survive any redirected code page.
         else:
+            result = display_receipt(result)
             try:
                 print(json.dumps(result, ensure_ascii=False, indent=2))
             except UnicodeEncodeError:

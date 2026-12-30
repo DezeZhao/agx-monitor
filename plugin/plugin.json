@@ -1,17 +1,17 @@
 {
-  "name": "antigravity-codex-monitor",
-  "displayName": "antigravity-codex-monitor",
+  "name": "agx-monitor",
+  "displayName": "agx-monitor",
   "version": "2.8.15",
-  "description": "Choose Codex or DeepSeek Harness per conversation and watch tasks, commands and results in the Antigravity side pane.",
+  "description": "Dispatch and steer Codex CLI tasks from Antigravity. Monitor commands, diffs, test results and token usage in real time.",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open the Codex Monitor side pane",
-    "Choose Codex or DSH for a scoped task and watch it live",
+    "Open the agx-monitor side pane",
+    "Send a scoped task to Codex and track its progress",
     "Review the latest Codex execution diff and test results"
   ],
   "license": "MIT",
-  "author": "Lyl101010",
-  "homepage": "https://github.com/Lyl101010/antigravity-codex-monitor",
-  "repository": "https://github.com/Lyl101010/antigravity-codex-monitor",
-  "keywords": ["antigravity", "codex", "deepseek", "mcp", "mcp-app", "codex-cli", "monitoring"]
+  "author": "DezeZhao (forked from Lyl101010)",
+  "homepage": "https://github.com/DezeZhao/agx-monitor",
+  "repository": "https://github.com/DezeZhao/agx-monitor",
+  "keywords": ["antigravity", "codex", "mcp", "mcp-app", "codex-cli", "monitoring"]
 }

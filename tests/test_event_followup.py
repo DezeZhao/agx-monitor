@@ -363,7 +363,7 @@ print(json.dumps({'response':payload}))
             self.assertTrue(events.watched(db, "ready"))
 
     def test_first_dispatch_waits_for_delayed_sidecar_without_blocking_registration(self):
-        folder = self.root / ".gemini/config/plugins" / "antigravity-codex-monitor"
+        folder = self.root / ".gemini/config/plugins" / "agx-monitor"
         folder.mkdir(parents=True)
         (folder.parent.parent / "config.json").write_text(json.dumps({
             "sidecars": {folder.name + "/followup": {"enabled": True}}}))

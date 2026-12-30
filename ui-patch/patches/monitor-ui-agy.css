@@ -1,0 +1,3305 @@
+/* === AGY_MONITOR_UI_PATCH_START v4.5 === */
+/* Local static Google Sans & PingFang aliases matching agy-powertools. */
+@font-face { font-family: "AgyGoogleSans"; src: local("GoogleSans-Regular"), local("Google Sans Regular"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "AgyGoogleSans"; src: local("GoogleSans-Medium"), local("Google Sans Medium"); font-weight: 500; font-style: normal; }
+@font-face { font-family: "AgyGoogleSans"; src: local("GoogleSans-Bold"), local("Google Sans Bold"); font-weight: 600 900; font-style: normal; }
+@font-face { font-family: "AgyGoogleSans"; src: local("GoogleSans-Italic"), local("Google Sans Italic"); font-weight: 400; font-style: italic; }
+@font-face { font-family: "AgyGoogleSans"; src: local("GoogleSans-MediumItalic"), local("Google Sans Medium Italic"); font-weight: 500; font-style: italic; }
+@font-face { font-family: "AgyGoogleSans"; src: local("GoogleSans-BoldItalic"), local("Google Sans Bold Italic"); font-weight: 600 900; font-style: italic; }
+
+@font-face { font-family: "AgyPingFangSC"; src: local("PingFangSC-Ultralight"), local("PingFang SC Ultralight"); font-weight: 100; font-style: normal; }
+@font-face { font-family: "AgyPingFangSC"; src: local("PingFangSC-Thin"), local("PingFang SC Thin"); font-weight: 200; font-style: normal; }
+@font-face { font-family: "AgyPingFangSC"; src: local("PingFangSC-Light"), local("PingFang SC Light"); font-weight: 300; font-style: normal; }
+@font-face { font-family: "AgyPingFangSC"; src: local("PingFangSC-Regular"), local("PingFang SC Regular"); font-weight: 400; font-style: normal; }
+@font-face { font-family: "AgyPingFangSC"; src: local("PingFangSC-Medium"), local("PingFang SC Medium"); font-weight: 500; font-style: normal; }
+@font-face { font-family: "AgyPingFangSC"; src: local("PingFangSC-Semibold"), local("PingFang SC Semibold"); font-weight: 600 900; font-style: normal; }
+
+:root {
+  --agy-sans-stack: "AgyPingFangSC", "PingFang SC", -apple-system, BlinkMacSystemFont, "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+}
+html[data-agy-font="google-sans"] {
+  --agy-sans-stack: "AgyGoogleSans", "Google Sans", "AgyPingFangSC", "PingFang SC", -apple-system, BlinkMacSystemFont, "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+}
+/* Each local executor can reset the host's theme and font variables. */
+:root, html[data-theme], html[data-theme][data-route], html[data-theme] [data-executor] {
+  --sans: var(--agy-sans-stack);
+  --mono: "Geist Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, "AgyPingFangSC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", monospace;
+  --muted: var(--ink-2);
+  --line: var(--border);
+  --secondary: var(--ink-2);
+  --neutral-tag: var(--surface-warm);
+  --history: var(--surface-subtle);
+  --shadow-sm: none;
+  --agy-hover: color-mix(in srgb, var(--ink) 5%, transparent);
+  --agy-focus: color-mix(in srgb, var(--action) 50%, var(--border));
+  --agy-selection: color-mix(in srgb, var(--ag-accent) 15%, var(--surface-subtle));
+  --agy-pressed: color-mix(in srgb, var(--ag-accent) 21%, var(--surface-subtle));
+}
+:root, html[data-theme="light"], html[data-theme="light"][data-route], html[data-theme="light"] [data-executor], html[data-theme="light"] .mt-card {
+  --canvas: #f8f9fb; --surface: #ffffff; --surface-subtle: #f2f4f7; --surface-warm: #e9edf2;
+  --border: #d6dce5; --border-soft: #e6eaf0;
+  --code-bg: #f4f6f9; --code-fg: #394456; --code-border: #e3e8ef;
+  --inline-code-bg: rgb(64 89 140 / 9%); --inline-code-fg: #34445f;
+  --ink: #1c1f26; --ink-2: #495467; --ink-3: #576174;
+  --bubble-ag: #eef1f6; --bubble-ag-border: #dce2ea;
+  --run-text: #035e8d; --sage: #1d8033; --amber: #94480a; --crimson: #b9252e;
+  --sage-soft: #e4f8e6; --amber-soft: #fff3de; --crimson-soft: #feecec;
+  --status-run: #0284c7; --status-run-soft: rgb(2 132 199 / 11%);
+  --status-ok: #30bf47; --status-ok-soft: #e4f8e6;
+  --status-err: #e03131; --status-err-soft: #feecec;
+  --agy-check-bg: #f8fafc; --agy-check-border: #a7b0be;
+  --agy-check-hover-bg: #ffffff; --agy-check-hover-border: #748198;
+  --ag-accent: #40598c; --ag-soft: #e8edf8;
+  --syntax-comment: #515c6a; --syntax-number: #88451b;
+  --agy-blue: #3464da; --agy-tint: #edf2ff; --agy-action: #315fce;
+  --agy-accent-text: #234eb7; --agy-selected-text: #cddfff;
+  --agy-persist-fg: #4346c8; --agy-persist-icon: #5356e2;
+  --agy-persist-bg: rgb(83 86 226 / 10%); --agy-persist-hover: rgb(83 86 226 / 15%);
+  --agy-persist-border: rgb(83 86 226 / 24%);
+  --shadow-toast: 0 2px 8px #151a2414;
+  --shadow-popup: 0 2px 5px #151a240a, 0 10px 28px #151a2417;
+  --shadow-modal: 0 4px 12px #151a240f, 0 20px 56px #151a2426;
+  --shadow-drawer: -4px 0 12px #151a240a, -16px 0 44px #151a241a;
+  --backdrop: rgb(20 26 38 / 24%);
+}
+html[data-theme="dark"], html[data-theme="dark"][data-route], html[data-theme="dark"] [data-executor] {
+  --canvas: #1c1d22; --surface: #24252b; --surface-subtle: #202127; --surface-warm: #2c2e36;
+  --border: #343742; --border-soft: #2b2d36;
+  --code-bg: #1f2128; --code-fg: #cbd2dd; --code-border: #30333d;
+  --inline-code-bg: rgb(174 195 237 / 10.5%); --inline-code-fg: #dce3ef;
+  --ink: #eceef2; --ink-2: #b4bbc8; --ink-3: #a5afc0;
+  --bubble-ag: #272932; --bubble-ag-border: #343742;
+  --run-text: #70d3ff; --sage: #98eea6; --amber: #ffd89e; --crimson: #ffb5b1;
+  /* Opaque fills keep the same tone on selected cards and plain rows. */
+  --sage-soft: color-mix(in srgb, #86ef98 20%, var(--surface));
+  --amber-soft: color-mix(in srgb, #ffc978 20%, var(--surface));
+  --crimson-soft: color-mix(in srgb, #ff9894 22%, var(--surface));
+  --status-run: #38bdf8; --status-run-soft: rgb(56 189 248 / 16%);
+  --status-ok: #30bf47; --status-ok-soft: color-mix(in srgb, #86ef98 20%, var(--surface));
+  --status-err: #ff6961; --status-err-soft: color-mix(in srgb, #ff9894 22%, var(--surface));
+  --agy-check-bg: #292b33; --agy-check-border: #626b7b;
+  --agy-check-hover-bg: #343741; --agy-check-hover-border: #929db0;
+  --ag-accent: #aec3ed; --ag-soft: #28354d;
+  --syntax-comment: #a0a6b3; --syntax-number: #edbd8e;
+  --agy-blue: #79a6ff; --agy-tint: #273754; --agy-action: #3462d2;
+  --agy-accent-text: #a6c7ff; --agy-selected-text: #244d89;
+  --agy-persist-fg: #bec4ff; --agy-persist-icon: #9aa5ff;
+  --agy-persist-bg: rgb(132 144 255 / 15%); --agy-persist-hover: rgb(132 144 255 / 22%);
+  --agy-persist-border: rgb(146 158 255 / 28%);
+  --shadow-toast: 0 2px 8px #0003;
+  --shadow-popup: 0 2px 6px #0002, 0 12px 32px #0004;
+  --shadow-modal: 0 4px 12px #0003, 0 20px 56px #0006;
+  --shadow-drawer: -4px 0 12px #0002, -16px 0 44px #0005;
+  --backdrop: rgb(5 7 12 / 46%);
+}
+
+/* Map the host's legacy variables at every local theme boundary. Keep bright
+   indicators distinct from small text and from fills carrying white labels. */
+:root, html[data-theme], html[data-theme][data-route],
+html[data-theme] :is([data-executor], .mt-card[data-executor], [data-slide], [data-pick],
+  [data-default-exec], #choice-effort, #inspection-dialog, #model-settings[data-executor],
+  #dispatch-tools:has(.dsh-form)) {
+  --accent-text: var(--agy-accent-text);
+  --provider: var(--agy-blue); --action: var(--agy-action); --on-action: #fff;
+  --clay: var(--agy-blue); --clay-soft: var(--agy-tint);
+  --fast-on: var(--agy-action);
+}
+html[data-theme] #inspection-dialog { --iw-accent: var(--accent-text); --iw-tint: var(--agy-tint); }
+#first-choice .choice-pick {
+  --tone: var(--accent-text); --wash: var(--agy-tint); --rim: var(--border);
+}
+
+/* Type and contrast. Use explicit 400 / 500 / 700 tiers matching static Google Sans. */
+html, body, button, input, textarea, select, option {
+  font-family: var(--sans);
+  font-weight: 500;
+  font-variation-settings: normal;
+  font-synthesis-weight: none;
+  -webkit-font-smoothing: antialiased;
+}
+html, body, input, textarea, select, option { font-size: 13px; }
+html, input, textarea, select, [contenteditable] { caret-color: var(--accent-text); accent-color: var(--action); }
+::selection { background-color: var(--agy-selected-text); color: var(--ink); }
+html :is(a[href], a[href]:hover, button, button:hover, .more-prompt, .more-prompt:hover,
+  .retry-detect, .retry-detect:hover, #model-manual-toggle, #model-manual-toggle:hover) {
+  text-decoration: none !important;
+}
+a[href] { color: var(--accent-text); text-underline-offset: .17em; }
+a[href]:hover { color: var(--ink); }
+button { font-size: inherit; user-select: none; -webkit-user-select: none; }
+:is(time, small, meter, [data-countdown], .session-fields, .speaker-line, .speaker-time, .live-timer,
+  .side-meta, .session-owner, .thread-sub, .proj-count, .task-count, .round-tag, .turn-time, .step-pill,
+  .command-progress, .command-percent, .mt-status, .mt-activity, .history-pager, .usage-details, .branch-turn,
+  .branch-elapsed, .receipt-policy, .question-badge, .cli-badge, .cli-footer, .quota-window, .quota-value,
+  table, .md-table :is(th, td), .thread-sub .info, .ctx-counts, .ctx-meta,
+  .agy-ti-v, .history-more, .diff-line, .read-line-number, #codex-context, #tools-count, #multi-deck-summary, #codex-quota-btn, #codex-quota-card, #cli-versions, #task-info) {
+  font-variant-numeric: tabular-nums;
+}
+.brand-x, .brand-sub, .proj-count, .empty-side, .thread-sub, .speaker-line, .speaker-time,
+.step-wait, .diff-hint, .thinking-line, .empty-sub, .muted, .read-line-number { color: var(--ink-2); }
+input::placeholder, textarea::placeholder, .ctrl-input::placeholder { color: var(--ink-2); opacity: 1; }
+.brand-sub, .proj-count, .side-meta, .task-count, .thread-sub, .speaker-line, .speaker-time,
+.mt-activity, .mt-disambig, .mt-view-tag, .session-owner, .step-wait, .thinking-line, .diff-hint,
+.model-note, .question-card small, .branch-list small, .branch-target, .branch-receipt,
+#inspection-dialog :is(p, small), #delete-dialog [data-delete-detail] { font-weight: 400; }
+.mt-exec, .question-badge, .quota-window .quota-value, .quota-window strong,
+.cli-badge strong, .update-bar strong, #tools-count { font-weight: 500; }
+.shell .thread-name {
+  font-size: 15px; font-weight: 500; line-height: 1.35; letter-spacing: -.01em;
+}
+.brand-title { font-size: 15px; font-weight: 500; letter-spacing: -.01em; }
+.ctrl-input, .ctrl-select, .task-title, .shell .task-picker > summary, .history-chat-title,
+.question-option, .question-option strong, .question-card legend, .quota-head h2,
+.model-field-heading, .effort-row, .tool-field, .tool-field input, #dsh-review strong,
+#inspection-dialog h3, #inspection-dialog .iw-group b, .pick-name,
+.cli-requirement strong,
+.goal-history button:first-child, .goal-history > strong {
+  font-size: 13px; font-weight: 500;
+}
+.shell .task-trigger-title, .shell .trace-summary[data-complete] .trace-label { font-weight: 500; }
+
+/* Compact controls keep their own scale inside prose, forms and status bars. */
+.shell .mt-deck-head #mt-heading, #single-heading, .trace-summary, .more-prompt,
+#service-update, .update-bar, #chat-pane #empty-model-actions, #session-feedback:not(:empty),
+#tools-details summary, .cli-update-row,
+.defaults-model-btn, .settings-link, #model-manual-toggle, #release-link,
+#choice-effort, #choice-dsh-settings,
+#inspection-dialog .iw-pages button, #inspection-dialog .iw-project-actions button,
+#inspection-shortcut {
+  font-size: 12px; font-weight: 500;
+}
+
+.shell .speaker-name { font-size: 11.5px; font-weight: 500; }
+#question-notices small, .shell .question-card small, .reply-drawer > summary small, #more-menu small,
+dialog small, .workspace-options small, .defaults-model-btn small, .model-note,
+#defaults-body .model-note, #inspection-dialog small, #dsh-review small,
+.dsh-pages .picker-trigger small { font-size: 11.5px; }
+.shell :is(.step-pill, .speaker-time, .diff-hint, .file-kind, .steer-badge, .live-chip, .round-tag),
+.ws-tag, .picker-badge { font-size: 11px; }
+.shell :is(.live-chip, .file-kind, .task-group, .empty-title, .turn-time, .steer-badge, .ws-tag,
+  .question-reply-heading strong, .reply-drawer > summary, .reply-actions button, .branch-list strong, .branch-compose button,
+  .branch-status[data-state="failed"], .is-running > .trace-summary .trace-label, .md-table th),
+.reply-compose[data-mode="steer"][data-steer-sent="1"] .reply-actions small,
+.fast-switch, #followup-current, #model-settings-btn, #workspace-btn,
+#codex-context strong, #codex-context .ctx-hint,
+.choice-origin, .language-pill, .location-copy h3,
+.release-edition, .release-section, .cli-badge,
+.cli-requirement em, .cli-result:not(:empty) { font-weight: 500; }
+#dsh-allow-subagents, #model-confirm, #defaults-confirm,
+#dispatch-tools .primary, .dsh-pages .tool-field, #dsh-git .dsh-caption, #dsh-browse,
+.goal-tools .goal-label, .dsh-external p.dsh-prompt, .picker-badge,
+.field-picker + .picker-options [role="option"][aria-selected="true"],
+.native-resume button:not(.picker-trigger, [role="option"]), #delete-dialog [data-delete-title] { font-weight: 500; }
+#inspection-dialog :is(.iw-primary, .iw-refresh, .iw-group b, .iw-help > summary, .iw-state,
+  .iw-project-actions [data-operation="project-messages"], .iw-access > label:first-child,
+  .iw-access > button, .iw-session details summary, .iw-pair input[type="number"], .iw-options summary),
+#inspection-dialog #approval-content :is(button, label, legend, input),
+#inspection-dialog #iw-content section > .iw-row small {
+  font-weight: 500;
+}
+
+/* Shared toolbar surface. */
+.shell .chat-header, .shell #codex-context, .shell #multi-task-deck, .shell #single-owner {
+  background: var(--canvas); box-shadow: none; backdrop-filter: none;
+}
+.shell #codex-context:not([open]) { border-bottom-color: color-mix(in srgb, var(--border-soft) 52%, transparent); }
+.shell #codex-context summary { min-height: 27px; line-height: 1.4; }
+.shell .mt-deck-head { min-height: 30px; line-height: 1.4; }
+#single-owner .session-owner:not([hidden]) {
+  display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; -webkit-line-clamp: unset;
+}
+#mt-divider::after { height: 2px; width: 36px; opacity: .3; }
+#mt-divider:is(:hover, :focus-visible)::after { opacity: .85; }
+/* A moving grip can pass beneath a stationary pointer during a card click. */
+#multi-task-deck[data-agy-deck-motion] #mt-divider:hover:not(:active, :focus-visible)::after {
+  background: var(--ink-3); opacity: .3;
+}
+.shell #route-options { border-radius: 9999px; background: var(--surface-warm); box-shadow: none; }
+.shell #route-options[data-slide]::before { background-color: var(--action); box-shadow: none; }
+#route-options button { border-radius: inherit; font-weight: 500; }
+.shell #route-options[data-slide="codex"] [data-route-pick="codex"],
+.shell #route-options[data-slide="dsh"] [data-route-pick="dsh"] { color: var(--on-action); }
+.shell .header-controls .icon-btn, .shell :is(#language-btn, #workspace-btn, #codex-quota-btn, #check-update-btn,
+  #side-scope, #route-receipt:not([data-silent="true"])) {
+  background: transparent; border: 1px solid transparent; border-radius: 999px; color: var(--ink-2); box-shadow: none;
+}
+.shell #route-receipt[data-silent="true"],
+#inspection-shortcut, .thread-sub .who, .shell .live-chip, .shell .trace-icon { color: var(--accent-text); }
+html #chat-pane #follow-btn, #route-fast .speed-reset, [data-reset-speed] { display: none !important; }
+/* Ellipsis clips the line box itself. Keep descenders inside it, independent
+   of the 28px hit area and the current toolbar layout. */
+.shell .chat-header #model-settings-btn, .shell .chat-header #model-settings-btn:is(.has-preset, .follows-config),
+[data-route="dsh"] .shell .chat-header #model-settings-btn {
+  background: transparent; border: 1px solid transparent; border-radius: 999px;
+  min-height: 28px; height: 28px; padding: 0 9px; gap: 6px;
+  align-items: center; box-shadow: none; color: var(--ink); font: 500 12px/18px var(--sans);
+}
+.shell .chat-header #workspace-btn {
+  background: transparent; border: 1px solid transparent; border-radius: 999px;
+  min-height: 28px; height: 28px; padding-block: 0; padding-inline: 10px 9px; gap: 5px;
+  align-items: center; color: var(--ink-2); font: 500 12px/18px var(--sans);
+}
+.shell #model-entry-value {
+  font: 500 12px/18px var(--sans); letter-spacing: normal; color: var(--ink);
+  /* Allow a final glyph to overhang into the gap without moving the effort chip. */
+  box-sizing: content-box; padding-inline-end: 1px; margin-inline-end: -1px;
+}
+.shell #workspace-current, .shell #codex-quota-btn > span { line-height: inherit; }
+#model-settings-btn .model-entry-label { font-size: 12px; color: var(--ink-2); font-weight: 400; }
+html #model-settings-btn .model-entry-label { display: none; }
+.shell #model-entry-effort, .shell #model-settings-btn.has-effort #model-entry-effort {
+  display: inline-flex; align-items: center; gap: 6px;
+  height: auto; padding: 0; margin: 0; border: 0; border-radius: 0; background: transparent;
+  font: 400 12px/18px var(--sans); color: var(--ink-2);
+}
+.shell #model-entry-effort::before, .speaker-line .agy-run-effort::before {
+  content: ""; display: block; width: 3px; height: 3px; flex: none;
+  margin: 0; border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-2) 66%, transparent);
+}
+.shell #model-entry-effort[data-agy-persistent="1"],
+.shell #model-settings-btn.has-effort #model-entry-effort[data-agy-persistent="1"] {
+  height: 20px; padding: 0 7.5px 0 6.5px; gap: 4.5px;
+  border-radius: 999px; background: var(--agy-persist-bg);
+  box-shadow: inset 0 0 0 1px var(--agy-persist-border);
+  color: var(--agy-persist-fg); font-size: 11.5px; font-weight: 500; line-height: 16px;
+}
+.shell #model-entry-effort[data-agy-persistent="1"]::before {
+  width: 14px; height: 14px; border-radius: 0;
+  background-color: var(--agy-persist-icon);
+  -webkit-mask: var(--agy-infinity-mark) center / contain no-repeat;
+  mask: var(--agy-infinity-mark) center / contain no-repeat;
+}
+.shell .chat-header :is(.icon-btn, #language-btn, #codex-quota-btn, #route-receipt):is(:hover:enabled, [aria-expanded="true"]) {
+  background: var(--surface-warm); border-color: transparent; color: var(--ink);
+}
+.shell .chat-header :is(#model-settings-btn, #workspace-btn):is(:hover:enabled, [aria-expanded="true"]) {
+  background: var(--surface-warm); border-color: var(--border-soft); color: var(--ink);
+}
+.fast-switch { border-radius: 999px; }
+.fast-switch[aria-checked="true"] .fast-track,
+#route-fast [aria-checked="true"] .fast-track, #choice-fast[aria-checked="true"] .fast-track {
+  background: var(--fast-on);
+}
+.fast-switch[aria-checked="true"] .fast-thumb {
+  background: #ffffff; color: var(--action);
+}
+#route-fast [data-source="inherit"] .fast-track::before { content: none; display: none; border: 0; }
+html[data-theme="dark"] .fast-switch .fast-track { box-shadow: inset 0 0 0 1px var(--border); }
+html[data-theme="dark"] .fast-switch:not([aria-checked="true"]) .fast-thumb { background: var(--ink-2); color: var(--canvas); }
+/* Prevent short async saves (<240ms) from flashing the whole route bar dim, while keeping spring rebound alive. */
+.route-control button:disabled {
+  opacity: 1;
+  transition: scale 220ms cubic-bezier(.34, 1.36, .64, 1), opacity 180ms ease 240ms; /* impeccable-disable-line bounce-easing -- user-requested tactile Apple spring rebound */
+}
+.route-control button[data-unavailable="true"]:disabled { opacity: .55; transition: none; }
+/* A save temporarily disables the controls without changing hover or speed. */
+#route-fast .fast-switch:hover .fast-track { outline: 2px solid var(--agy-tint); }
+@media (prefers-reduced-motion: no-preference) {
+  #route-fast .fast-switch[aria-checked="true"] .fast-particles { display: block; }
+  #route-fast .fast-switch .fast-track { transition: background-color 120ms ease, box-shadow 120ms ease; }
+}
+#chat-pane :is(#codex-quota-btn, #check-update-btn, #route-receipt),
+#route-fast .fast-word { font-size: 12px; font-weight: 500; }
+#chat-pane .chat-header #codex-quota-btn {
+  height: 28px; min-height: 28px; align-items: center; line-height: 18px; border-radius: 999px;
+}
+
+/* Sidebar & task navigation (Apple-style native list hierarchy, zero boxed chrome).
+   Dual-column threshold = 820px (264px hard-min sidebar + 556px min single-row right pane). */
+@media (min-width: 820px) {
+  .shell {
+    --agy-sidebar-min: 264px;
+    --agy-sidebar-max: min(480px, calc(100vw - 556px));
+    --agy-sidebar-eff: clamp(var(--agy-sidebar-min), var(--agy-sidebar-w, clamp(264px, 28vw, 340px)), var(--agy-sidebar-max));
+    position: relative;
+    grid-template-columns: var(--agy-sidebar-eff) minmax(0, 1fr);
+  }
+  .shell > .sidebar { min-width: var(--agy-sidebar-min); }
+  .agy-sidebar-resizer {
+    position: absolute; top: 0; bottom: 0; z-index: 18;
+    left: calc(var(--agy-sidebar-eff) - 3px);
+    width: 6px; cursor: col-resize; touch-action: none; user-select: none;
+  }
+  .agy-sidebar-resizer[data-limit="min"],
+  html[data-agy-sidebar-drag="min"],
+  html[data-agy-sidebar-drag="min"] * { cursor: e-resize !important; }
+  .agy-sidebar-resizer[data-limit="max"],
+  html[data-agy-sidebar-drag="max"],
+  html[data-agy-sidebar-drag="max"] * { cursor: w-resize !important; }
+  html[data-agy-sidebar-drag="free"],
+  html[data-agy-sidebar-drag="free"] * { cursor: col-resize !important; }
+  html[data-agy-sidebar-drag] { user-select: none !important; }
+  .agy-sidebar-resizer::after {
+    content: ""; position: absolute; top: 0; bottom: 0; left: 2.5px; width: 1.5px;
+    background: transparent; transition: background-color 140ms ease;
+  }
+  .agy-sidebar-resizer:is(:hover, .is-dragging)::after {
+    background: color-mix(in srgb, var(--action) 65%, transparent);
+  }
+}
+@media (max-width: 819px) {
+  .shell { grid-template-columns: 1fr; }
+  .shell > .sidebar, .agy-sidebar-resizer { display: none !important; }
+}
+.shell .sidebar { background: var(--surface-subtle); }
+.shell .side-brand {
+  /* Include the sidebar's 1px trailing border in the centering area. */
+  justify-content: center; margin-inline-end: -1px;
+}
+.shell .brand-copy { flex: 0 1 auto; line-height: 1.35; }
+.shell .brand-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.shell .sidebar::before { opacity: 0; }
+.shell .medal, .shell .avatar-cx, .shell .avatar-ag { box-shadow: none; }
+html[data-theme="dark"] .shell .medal-ag { background: var(--surface); border-color: var(--border); }
+html[data-theme="light"] .shell .medal { border-color: var(--border-soft); }
+.shell .medal-ag > svg { display: block; width: 30px; height: 30px; }
+.shell .avatar-ag > .avatar-svg { width: 20px; height: 20px; }
+.shell .side-item .dir-icons .mini-icon:first-child { width: 12px; height: 12px; }
+#choice-source { background: var(--surface); border-color: var(--border-soft); }
+/* Shape and gradients apply only to the embedded Antigravity mark. */
+#gemStarClip path {
+  d: path("M12 2.4 C8.4 2.4 7.3 8.8 6.4 13.1 C5.5 17.0 4.2 18.8 3.05 20.15 C2.35 20.95 3.15 21.85 4.25 21.35 C6.4 20.35 7.95 17.7 9.15 15.35 C10.15 13.45 10.95 12.65 12 12.65 C13.05 12.65 13.85 13.45 14.85 15.35 C16.05 17.7 17.6 20.35 19.75 21.35 C20.85 21.85 21.65 20.95 20.95 20.15 C19.8 18.8 18.5 17.0 17.6 13.1 C16.7 8.8 15.6 2.4 12 2.4 Z");
+}
+g[clip-path="url(#gemStarClip)"] circle[fill="url(#gemYellow)"] { cx: 9px; cy: 4.2px; r: 8px; }
+g[clip-path="url(#gemStarClip)"] circle[fill="url(#gemRed)"] { cx: 15.5px; cy: 5px; r: 8.5px; }
+g[clip-path="url(#gemStarClip)"] circle[fill="url(#gemGreen)"] { cx: 6.5px; cy: 11px; r: 7.5px; }
+g[clip-path="url(#gemStarClip)"] circle[fill="url(#gemBlue)"] { cx: 12px; cy: 19px; r: 11px; }
+.shell #side-search, #picker-search { background: var(--surface); border-color: var(--border); border-radius: 9999px; }
+.shell .side-list { gap: 10px; padding: 4px 7px 14px; }
+.shell .proj-head {
+  min-height: 30px; padding: 5px 8px; gap: 6px; border-radius: 7px;
+  font-size: 12px; font-weight: 500; line-height: 18px; letter-spacing: .005em; color: var(--ink-2);
+}
+.shell .proj-chevron { color: var(--ink-2); opacity: .75; }
+.shell .proj-folder { color: var(--ink-2); opacity: .85; }
+.shell .proj-head .proj-count {
+  background: transparent; color: var(--ink-2);
+}
+.shell .proj-items {
+  margin-left: 0; padding: 2px 0 0 10px; border-left: 0; gap: 4px;
+}
+#side-list .history-chat > .conversation-row { margin-top: 4px; }
+#side-list .conversation-row + .conversation-row::before {
+  content: ""; position: absolute; left: 10px; right: 10px; top: -2.5px;
+  height: 1px; background: color-mix(in srgb, var(--border-soft) 60%, transparent);
+  pointer-events: none; transition: opacity 120ms ease;
+}
+#side-list .conversation-row:is(:hover, :has(.active))::before,
+#side-list .conversation-row:is(:hover, :has(.active)) + .conversation-row::before {
+  opacity: 0;
+}
+.shell .side-item {
+  position: relative; min-height: 52px; padding: 7px 33px 7px 9px;
+  border-color: transparent; border-radius: 8px;
+  background: transparent; box-shadow: none; color: var(--ink);
+}
+.shell .side-item .side-title {
+  min-width: 0; font-size: 13px; font-weight: 500; line-height: 18px; letter-spacing: normal;
+}
+.shell .side-item.active .side-title { font-weight: 500; }
+.shell .side-item .side-meta {
+  gap: 5px; margin-top: 2px; min-width: 0;
+  font-size: 11px; font-weight: 400; line-height: 16px; letter-spacing: .01em; color: var(--ink-2);
+}
+.shell .side-item .dir-icons {
+  padding: 0; gap: 2px; background: transparent; border: 0; border-radius: 0; box-shadow: none; color: var(--ink-2);
+}
+.shell .side-item .mini-icon { width: 11px; height: 11px; }
+.shell .side-item .mini-arrow { width: 8px; height: 8px; color: var(--ink-2); opacity: .7; }
+.shell .task-option, .shell .task-group, .shell .task-picker > summary { border-radius: 8px; }
+#multi-task-deck {
+  --agy-deck-row: 58px; --agy-deck-compact: 34px; --agy-compact-gap: 6px;
+  --agy-card-min: 352px; --agy-deck-columns: minmax(0, 1fr);
+  padding: 6px 14px 4px;
+}
+.shell .mt-card {
+  position: relative; isolation: isolate; height: var(--agy-deck-row);
+  grid-template-rows: 20px 16px; padding: 8px 11px; gap: 4px;
+  font-size: 12.5px; font-weight: 400;
+  border-radius: 9px; box-shadow: none;
+}
+.shell .mt-card::before, #multi-task-deck .mt-card::before {
+  content: none !important; display: none !important;
+}
+#multi-task-deck .mt-deck-list {
+  grid-template-columns: var(--agy-deck-columns); gap: 8px; padding: 1px 6px; overflow-anchor: none;
+}
+#multi-deck-list > .mt-card[data-status="running"] { order: -1; }
+/* Keep both card edges 20px from the panel. The 6px scrollbar occupies
+   the original right inset; extend the list only by the 8px gap. */
+#multi-task-deck:is(.is-deck-expanded, [data-agy-deck-motion="measure"], [data-agy-deck-motion="moving"]) .mt-deck-list {
+  margin-inline: 0 -8px; padding-inline: 6px 8px; scrollbar-gutter: stable;
+  max-height: max(calc(var(--agy-deck-row) + 2px), var(--deck-height, min(40vh, 320px)));
+}
+@media (min-width: 781px) {
+  /* Leave room for a title between the executor, session ID and elapsed time. */
+  #multi-task-deck { --agy-deck-columns: repeat(auto-fit, minmax(min(var(--agy-card-min), 100%), 1fr)); }
+}
+#multi-task-deck:not(.is-deck-expanded, [data-agy-deck-motion="measure"], [data-agy-deck-motion="moving"]) #deck-pages,
+#deck-pages:has(> .history-pager[data-agy-pager]:empty) { display: none; }
+#multi-task-deck:not(.is-deck-expanded, [data-agy-deck-motion="measure"], [data-agy-deck-motion="moving"]) #multi-deck-list {
+  display: grid; grid-template-columns: var(--agy-deck-columns); gap: var(--agy-compact-gap);
+}
+#multi-task-deck:not(.is-deck-expanded, [data-agy-deck-motion="measure"], [data-agy-deck-motion="moving"]) .mt-card {
+  height: var(--agy-deck-compact); padding-block: 6px; border-radius: 8px;
+  background: var(--surface); border: 1px solid var(--border);
+}
+/* Never substitute a remembered offscreen height for the moving row. */
+#multi-task-deck .mt-card:is(.featured, [data-agy-moving]) { content-visibility: visible; }
+#multi-task-deck:not(.is-deck-expanded, [data-agy-deck-motion]) .mt-card:not(.is-selected):hover {
+  border-color: color-mix(in srgb, var(--ink) 16%, var(--border));
+}
+#multi-task-deck .mt-card {
+  --agy-card-bg: var(--surface-subtle); --agy-card-edge: var(--border-soft);
+}
+#multi-task-deck .mt-card:not(.is-selected):hover {
+  --agy-card-bg: var(--surface); --agy-card-edge: var(--border);
+}
+#multi-task-deck .mt-card.is-selected {
+  --agy-card-bg: color-mix(in srgb, var(--agy-tint) 45%, var(--surface));
+  --agy-card-edge: color-mix(in srgb, var(--action) 42%, var(--border));
+}
+#multi-task-deck:is(.is-deck-expanded, [data-agy-deck-motion="measure"], [data-agy-deck-motion="moving"]) .mt-card,
+#multi-task-deck:not(.is-deck-expanded) .mt-card.is-selected {
+  background: var(--agy-card-bg); border: 1px solid var(--agy-card-edge);
+}
+#multi-task-deck .mt-card > :is(.mt-card-top, .mt-card-bottom) {
+  position: relative; z-index: 1; gap: 8px;
+}
+#multi-task-deck .mt-card-bottom {
+  align-self: start; height: 100%; min-height: 0; overflow: hidden;
+}
+#multi-task-deck .mt-card-bottom .mt-activity { max-height: 100%; }
+#multi-task-deck .mt-card .mt-title { font-size: 12.5px; font-weight: 500; line-height: 18px; }
+#multi-task-deck .mt-card :is(.mt-disambig, .mt-activity) { font-size: 11.5px; line-height: 16px; }
+#multi-task-deck .mt-card :is(.mt-exec, .mt-status) {
+  height: 19px; padding: 0 6.5px; font-size: 10.5px;
+}
+.shell .task-option[aria-current="true"] .task-title { font-weight: 500; }
+
+/* Keep the live expanded grid in place while the host switches its logical
+   state. Fixed row tracks prevent the moving card from reflowing its peers. */
+#multi-task-deck:is([data-agy-deck-motion="measure"], [data-agy-deck-motion="moving"]) #multi-deck-list {
+  display: grid; grid-auto-rows: var(--agy-deck-row); align-content: start;
+  overflow-y: auto; overflow-anchor: none;
+}
+#multi-task-deck:is([data-agy-deck-motion="measure"], [data-agy-deck-motion="moving"]) #multi-deck-list .mt-card {
+  display: grid; grid-template-rows: 20px 16px; align-self: start;
+  height: var(--agy-deck-row);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+#multi-task-deck:is([data-agy-deck-motion="measure"], [data-agy-deck-motion="moving"]) #multi-deck-list .mt-card-bottom {
+  display: flex;
+}
+/* A compact selection change needs just the two live buttons in one track.
+   The outgoing one slides under its neighbor rather than hitting the clip. */
+#multi-task-deck[data-agy-deck-motion="compact"] #multi-deck-list {
+  grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--agy-deck-compact);
+  align-content: start;
+}
+#multi-task-deck[data-agy-deck-motion="compact"] #multi-deck-list .mt-card:not(.featured, [data-agy-moving]) {
+  display: none !important;
+}
+#multi-task-deck[data-agy-deck-motion="compact"] #multi-deck-list .mt-card:is(.featured, [data-agy-moving]) {
+  display: grid; grid-area: 1 / 1; place-self: start;
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+#multi-task-deck:is([data-agy-deck-motion="moving"], [data-agy-deck-motion="compact"]) #multi-deck-list {
+  height: var(--agy-deck-h); max-height: none; overflow: hidden;
+}
+#multi-task-deck[data-agy-deck-motion="moving"] #deck-pages {
+  height: var(--agy-deck-pages); overflow: hidden; opacity: var(--agy-deck-fade);
+  pointer-events: none;
+}
+#multi-task-deck[data-agy-deck-motion="moving"] #deck-pages .history-pager {
+  transform: translateY(calc((1 - var(--agy-deck-p)) * -6px));
+}
+/* A refresh can clear the pager before its reserved space has settled. */
+#multi-task-deck:is([data-agy-deck-motion="measure"], [data-agy-deck-motion="moving"]) #deck-pages[hidden] {
+  display: block !important;
+}
+#multi-deck-list[hidden] + #deck-pages + #mt-divider { display: none; }
+#multi-task-deck[data-agy-deck-motion="moving"] #multi-deck-list .mt-card-bottom {
+  opacity: var(--agy-deck-fade);
+}
+#multi-task-deck:not(.is-deck-expanded)[data-agy-deck-motion] .mt-card:not(.featured) { pointer-events: none; }
+#multi-task-deck:is([data-agy-deck-motion="moving"], [data-agy-deck-motion="compact"]) #multi-deck-list .mt-card[data-agy-moving] {
+  z-index: 2; background: var(--surface);
+  transform: translate(var(--agy-card-x), var(--agy-card-y));
+  width: var(--agy-card-w); opacity: var(--agy-card-opacity);
+}
+#multi-task-deck[data-agy-deck-motion="moving"] #multi-deck-list .mt-card:not(.featured) {
+  opacity: var(--agy-deck-fade);
+}
+#multi-task-deck[data-agy-deck-motion] #multi-deck-list .mt-card.is-selected[data-agy-moving] {
+  z-index: 3; background: var(--agy-card-bg);
+}
+#multi-task-deck[data-agy-deck-motion="moving"] #multi-deck-list .mt-card[data-agy-moving] {
+  /* Keep a full line until it is transparent. Recover the space from the
+     lower padding and gap first, without moving the title's baseline. */
+  --agy-activity-h: min(16px, calc(32px * var(--agy-deck-p)));
+  --agy-activity-gap: calc(4px * var(--agy-deck-fade));
+  height: calc(var(--agy-deck-compact) + (var(--agy-deck-row) - var(--agy-deck-compact)) * var(--agy-deck-p));
+  padding-block-start: calc(6px + 2px * var(--agy-deck-p));
+  padding-block-end: calc(6px + 22px * var(--agy-deck-p) - var(--agy-activity-h) - var(--agy-activity-gap));
+  grid-template-rows: 20px var(--agy-activity-h);
+  row-gap: var(--agy-activity-gap);
+  border-radius: calc(8px + 1px * var(--agy-deck-p));
+}
+#multi-task-deck[data-agy-deck-motion="moving"] #multi-deck-list .mt-card[data-agy-moving]:not(.is-selected) {
+  background: color-mix(in srgb, var(--agy-card-bg) calc(100% * var(--agy-deck-p)), var(--surface));
+  border-color: color-mix(in srgb, var(--agy-card-edge) calc(100% * var(--agy-deck-p)), var(--border));
+}
+#multi-task-deck[data-agy-deck-motion] #multi-deck-list .mt-card[data-agy-moving]:not(.featured) {
+  z-index: 1; pointer-events: none;
+}
+
+/* Unified borderless selection & hover with clear visual hierarchy. */
+.shell .side-item:not(.active):hover,
+.shell .task-option:not([aria-current="true"]):hover,
+.shell .proj-head:hover, .branch-list button[aria-pressed="false"]:hover {
+  background: var(--agy-hover); border-color: transparent; box-shadow: none;
+}
+.shell .side-item.active,
+.shell .task-option[aria-current="true"],
+.branch-list button[aria-pressed="true"] {
+  background: var(--agy-selection); border-color: transparent; box-shadow: none;
+}
+.shell .side-item.active .side-meta { color: var(--ink-2); }
+/* A streaming parser can paint the native empty nodes before the extension
+   script arrives. Bound this visibility guard even in a CSS-only install. */
+html:not([data-agy-history]) :is(.empty-side, .empty-chat) {
+  animation: agy-history-boot 0s 2.2s backwards;
+}
+@keyframes agy-history-boot { from { visibility: hidden; } to { visibility: visible; } }
+html[data-agy-history="loading"] :is(.empty-side, .empty-chat .empty-title) {
+  color: var(--ink-2); font-weight: 400;
+}
+html[data-agy-history="loading"] .empty-chat .empty-sub { visibility: hidden; }
+html[data-agy-history="loading"] #refresh-btn.spinning svg { transition: none; transform: none; }
+
+/* Keep both centers 16px from the row edge. Local sessions have no wrapper
+   or menu, so each row button anchors its own dot. */
+.conversation-more, .task-section .conversation-more {
+  top: auto; right: 3px; bottom: 2px; transform: none;
+  display: grid; place-items: center;
+}
+.conversation-more svg { width: 16px; height: 16px; display: block; flex: none; }
+#side-list .side-item .status-dot, #task-options .task-option > .status-dot {
+  position: absolute; top: 8px; right: 13px; width: 6px; height: 6px; pointer-events: none;
+}
+/* The sidebar button's padding box starts 1px inside its transparent border. */
+#side-list .side-item .status-dot { top: 7px; right: 12px; }
+/* Pulse opacity without scaling the 6px dot off the pixel grid. */
+:is(#side-list, #task-options) .status-dot.running { transform: none !important; }
+
+/* Immediate pointer feedback. */
+.shell :is(.side-item, .proj-head, .mt-card, .task-option, .conversation-more):active:not(:disabled),
+.branch-list button:active:not(:disabled) {
+  background-color: var(--agy-pressed);
+  transition-duration: 0s !important;
+}
+
+.shell :is(.file-kind, .mt-view-tag, .picker-badge),
+#inspection-entry small:not(:empty), #single-owner .session-owner { border-radius: 6px; }
+.shell .ws-tag.ws-inplace { background: var(--sage-soft); color: var(--sage); }
+html[data-theme] .shell .ws-tag.ws-worktree { background: var(--agy-tint); color: var(--accent-text); }
+.shell .cli-footer { background: var(--surface-subtle); border-color: var(--border-soft); }
+
+/* Messages, Markdown and execution details. */
+.shell .bubble-dispatch {
+  background: var(--bubble-ag); border: 1px solid var(--bubble-ag-border); border-radius: 12px; box-shadow: none;
+}
+.shell .round-pair .reply-card {
+  padding: 18px 20px; background: var(--surface); border: 1px solid #e1e5ec; border-radius: 12px;
+  box-shadow: 0 1px 2px rgb(21 30 48 / 3.5%), 0 3px 10px rgb(21 30 48 / 2.5%);
+}
+html[data-theme="dark"] .shell .round-pair .reply-card {
+  border-color: rgb(255 255 255 / 4.5%); box-shadow: none;
+}
+.shell .round-pair .reply-card::before { content: none; }
+.shell .rich-body, .shell .step-text, .shell .prompt-full, .shell .bubble-dispatch {
+  font-family: var(--sans); font-size: 14px; font-weight: 500; line-height: 1.65;
+  letter-spacing: normal; font-variant-numeric: normal;
+}
+.reply-compose textarea, .branch-compose textarea, .shell .question-reply-item .question-reply-value,
+.branch-history p, .release-notes {
+  font-family: var(--sans); font-size: 13px; font-weight: 400; line-height: 1.55;
+  letter-spacing: normal; font-variant-numeric: normal;
+}
+.rich-list li.nested-li { font-size: 1em; }
+:is(.rich-body, .step-text, .bubble-dispatch) :is(strong, b, .md-h) { font-weight: 600; }
+:is(.rich-body, .step-text) .md-h { line-height: 1.4; }
+:is(.rich-body, .step-text) :is(.md-h1, .md-h2) { line-height: 1.35; letter-spacing: -.015em; }
+:is(.rich-body, .step-text) .md-h1 { font-size: 1.45em; }
+:is(.rich-body, .step-text) .md-h2 { font-size: 1.25em; }
+:is(.rich-body, .step-text) .md-h3 { font-size: 1.12em; }
+:is(.rich-body, .step-text) .md-h4 { font-size: 1.04em; }
+.md-table { font-size: 14px; font-weight: 500; line-height: 1.65; }
+.md-quote { border-left-color: var(--border); }
+.shell .live-whisper { color: var(--ink-2); font: normal 400 13px/1.65 var(--sans); }
+.shell .trace-drawer.is-running, .shell .trace-drawer:not(.is-running) {
+  border: 1px solid var(--border-soft); border-radius: 10px;
+  background: var(--surface-subtle); box-shadow: none;
+}
+.shell .trace-drawer.is-running { background: var(--surface); }
+.shell .round-pair .trace-summary[data-complete],
+.shell .trace-summary[data-complete] {
+  border: 0; border-radius: 0; background: transparent; padding: 9px 12px;
+  color: var(--ink-2);
+}
+.shell .round-pair .trace-summary[data-complete]:hover,
+.shell .trace-summary[data-complete]:hover {
+  background: var(--agy-hover); color: var(--ink);
+}
+.shell .trace-drawer[open] > .trace-summary[data-complete] {
+  color: var(--ink);
+}
+.shell .trace-drawer[open] > .trace-body {
+  border-top: 1px solid var(--border-soft);
+}
+/* Each row starts on the same 17px axis (1px border + half a 32px summary).
+   The timeline's containing block excludes the note's two 1px borders. */
+.shell .trace-body {
+  --agy-step-gap: 7px; --agy-step-center: 17px; --agy-step-bg: var(--surface-subtle);
+  gap: var(--agy-step-gap);
+}
+.shell .trace-drawer.is-running .trace-body { --agy-step-bg: var(--surface); }
+.shell .step-text p { margin: 0 0 8px; }
+.shell .step-text p:last-child, .shell .step-text > :last-child { margin-bottom: 0; }
+.shell .step-text > :first-child, .shell .step-text > .rich-list:first-child > li:first-child {
+  margin-top: 0;
+}
+.shell .step-text .inline-code { vertical-align: 1px; }
+.shell .trace-body > .step { --agy-step-border: 0px; }
+.shell .trace-body > .step-note { --agy-step-border: 1px; padding-block: 5px; }
+.shell .trace-body > .step-steer::before, .shell .trace-body > .step-steer::after { left: 4px; }
+/* Align the first text run of each Markdown block, including larger heading fonts. */
+.shell .step-note:not(.step-steer):has(> .step-text > .md-h1:first-child) { padding-top: 3px; }
+.shell .step-note:not(.step-steer):has(> .step-text > :is(.md-h3, .md-h4):first-child) { padding-top: 6px; }
+.shell .step-note:not(.step-steer):has(> .step-text > :is(.md-quote, .md-code, .table-wrap):first-child) {
+  padding-top: 0;
+}
+.shell .step-text > .md-quote:first-child { padding-top: 5px; }
+.shell .step-text > .md-code:first-child { padding-top: 6px; }
+.shell .step-text > .table-wrap:first-child th { padding-top: 4.5px; }
+.shell .trace-body > .step > .step-box > summary { min-height: 32px; }
+.shell .step-box:is([open], :has(.file-name[data-move])) > summary,
+#chat-feed .trace-body > .step > .step-box:is([open], :has(.file-name[data-move])) > summary {
+  align-items: flex-start;
+}
+.shell .step-box[open] .cmd-preview {
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.shell .step-box > summary > :is(.step-icon.mono, .cmd-preview, .file-name, .diff-hint),
+#chat-feed .step-box > summary > .file-name {
+  line-height: 20px;
+}
+.shell .step-box:is([open], :has(.file-name[data-move])) > summary > :is(.step-icon.mono, .step-pill, .file-kind, .diff-hint) {
+  align-self: flex-start;
+}
+.shell .trace-drawer .trace-body > .step::after {
+  box-sizing: border-box; width: 8px; height: 8px;
+  top: calc(var(--agy-step-center) - var(--agy-step-border) - 4px);
+  background: var(--agy-step-bg); box-shadow: 0 0 0 3px var(--agy-step-bg);
+}
+.shell .trace-drawer .trace-body > .step:last-child::after { background: var(--provider); }
+.shell .trace-drawer .trace-body > .step:not(:last-child)::before {
+  top: calc(var(--agy-step-center) - var(--agy-step-border));
+  height: calc(100% + 2 * var(--agy-step-border) + var(--agy-step-gap));
+}
+.shell .trace-body > .step > .step-box { border-radius: 10px; }
+.shell .trace-body > .step > .step-box[open] { box-shadow: none; }
+.shell .step-note.step-steer { background: var(--surface); border-color: var(--border-soft); border-inline-start: 0; }
+.shell .reply-card .touched-chip { background: var(--surface-subtle); border-color: var(--border-soft); }
+.shell .prompt-full { border-radius: 10px; border-color: var(--border-soft); }
+.shell .step-text, .shell .prompt-full { color: var(--ink); }
+.shell .step-box .step-icon.mono { color: var(--accent-text); }
+
+/* Inline tokens do not share a surface with preformatted output or file paths. */
+code, kbd, samp, .mono, .cmd-preview, .file-name, .touched-chip > :last-child,
+#tools-body .tools-path {
+  font-family: var(--mono); font-size: 12px; font-weight: 500;
+}
+.branch-tool strong, #tools-list, #inspection-dialog .iw-peers p, #inspection-dialog .iw-disclosure > small {
+  font-family: var(--sans);
+}
+.shell .round-pair .reply-card .rich-body :not(pre) > code,
+.shell :is(.rich-body, .step-text) :not(pre) > code,
+.shell .inline-code {
+  border: 0; border-radius: 5px; padding: 2px 5px;
+  background: var(--inline-code-bg); color: var(--inline-code-fg);
+  font: 500 12px/1.65 var(--mono);
+  -webkit-box-decoration-break: clone; box-decoration-break: clone;
+}
+.shell .md-code, .shell .step-out, .shell .diff-view, .shell .step-out.file-read, #tools-steps {
+  font-family: var(--mono); font-size: 12px; font-weight: 500; line-height: 1.65;
+  background: var(--code-bg); color: var(--code-fg); border-color: var(--code-border);
+}
+.shell .md-code, .shell .diff-view.md-code, #tools-steps, #workspace-dialog .location-path {
+  background: var(--code-bg); border: 1px solid var(--code-border); border-radius: 10px;
+}
+.shell .step-box .diff-view:not(.md-code) {
+  border: 0; border-top: 1px solid var(--code-border); border-radius: 0;
+}
+/* A div-based output can also match the host's inline code selector. */
+.shell :is(.md-code, .step-out, .diff-view, .branch-tool) > code,
+.shell .round-pair .reply-card .rich-body :is(.md-code, .step-out, .diff-view) > code {
+  font: 500 12px/1.65 var(--mono); color: var(--code-fg);
+  background: transparent; padding: 0; border: 0; border-radius: 0;
+  box-decoration-break: slice;
+}
+.shell .diff-view .diff-line { color: var(--code-fg); white-space: pre; }
+.shell :is(.diff-view, .file-read) .diff-add { background: color-mix(in srgb, var(--diff-green) 10%, var(--code-bg)); }
+.shell :is(.diff-view, .file-read) .diff-del { background: color-mix(in srgb, var(--diff-red) 10%, var(--code-bg)); }
+.diff-marker, .diff-hunk, .hljs-strong, .hljs-section { font-weight: 500; }
+.branch-tool strong, #tools-list, #tools-body .tools-path { font-size: 12px; font-weight: 500; line-height: 1.65; }
+
+/* Only change track geometry and color. Command and turn completion keep their own clocks. */
+.shell .command-progress { padding: 4px 10px; min-height: 22px; background: var(--code-bg); }
+.shell .command-track { height: 2px; }
+.shell .command-progress.is-waiting .command-track { height: 2.5px; }
+.shell .command-progress[aria-valuenow="100"] .command-track i { background: var(--ink-2); }
+.shell .step-box:has(> summary .step-pill.st-ok) > .command-progress[aria-valuenow="100"] .command-track i {
+  background: color-mix(in srgb, var(--sage) 80%, var(--border));
+}
+.shell .turn-progress {
+  --tail: #3563db; --body: #5b8bf5; --tip: #cfe1ff; --glow: rgb(91 139 245 / 44%);
+}
+html[data-theme="light"] .shell .turn-progress {
+  --tail: #2e5bd1; --body: #4d7cf2; --tip: #c7dcff; --glow: rgb(59 107 224 / 32%);
+}
+.shell .turn-track { height: 5px; }
+
+/* Deck glass uses the host's live fill width and leaves the trace meter alone. */
+#multi-task-deck .mt-card .mt-progress {
+  --agy-glass: 59 107 224;
+  position: absolute; inset: 0; height: 100%; z-index: 0; pointer-events: none;
+  border-radius: inherit; overflow: hidden;
+}
+html[data-theme="dark"] #multi-task-deck .mt-card .mt-progress { --agy-glass: 110 155 245; }
+#multi-task-deck .mt-card .mt-progress :is(.turn-progress, .turn-track) {
+  display: block; height: 100%; padding: 0; border-radius: inherit; background: transparent;
+}
+#multi-task-deck .mt-card .mt-progress .turn-fill {
+  height: 100%; border-radius: 0; box-shadow: none;
+  background: linear-gradient(90deg, rgb(var(--agy-glass) / 6.5%), rgb(var(--agy-glass) / 7%) 82%, rgb(var(--agy-glass) / 9%));
+}
+#multi-task-deck .mt-card .mt-progress .turn-fill > :is(i, .turn-sheen) { display: none; }
+#multi-task-deck .mt-card .mt-progress .turn-fill::before,
+#multi-task-deck .mt-card .mt-progress .turn-fill::after {
+  content: ""; position: absolute; inset: 0 0 0 auto;
+}
+#multi-task-deck .mt-card .mt-progress .turn-fill::before {
+  width: min(26px, 100%); opacity: .75;
+  background: linear-gradient(90deg, transparent, rgb(var(--agy-glass) / 7%));
+}
+#multi-task-deck .mt-card .mt-progress .turn-fill::after {
+  width: 1px;
+  background: linear-gradient(180deg, rgb(var(--agy-glass) / 22%), rgb(var(--agy-glass) / 70%) 48%, rgb(var(--agy-glass) / 22%));
+  box-shadow: 0 0 7px 1px rgb(var(--agy-glass) / 20%);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #multi-task-deck .mt-card .mt-progress .is-waiting .turn-fill::before {
+    animation: agy-glass-edge 2.4s ease-in-out infinite alternate;
+  }
+  .clocks-frozen #multi-task-deck .mt-card .mt-progress .is-waiting .turn-fill::before {
+    animation-play-state: paused;
+  }
+  #multi-task-deck .mt-card .mt-progress .is-finishing .turn-fill {
+    animation: agy-glass-finish var(--finish-duration, 400ms) ease-out var(--finish-delay, 0ms) both;
+  }
+  @keyframes agy-glass-edge { from { opacity: .58; } to { opacity: 1; } }
+  @keyframes agy-glass-finish {
+    from { width: var(--turn-width); }
+    65% { width: 100%; opacity: 1; }
+    to { width: 100%; opacity: 0; }
+  }
+}
+
+/* Pending questions, approvals and child sessions. */
+#question-notices button { border-inline-start-color: var(--amber); background: var(--amber-soft); font-weight: 500; }
+#question-notices strong, .shell .question-badge { color: var(--amber); font-weight: 500; }
+.shell .question-badge { background: var(--amber-soft); }
+#question-notices small { font-weight: 400; }
+.shell .question-card, .reply-compose[data-mode="steer"], #approval-content :is(section, form),
+#inspection-dialog .iw-group, .branch-receipt:not(:empty) {
+  border-radius: 10px; border-color: var(--border-soft); box-shadow: none;
+}
+.shell .question-reply-item dt, .shell .question-card[data-native-approval] legend {
+  font-family: var(--sans); font-weight: 500; line-height: 1.65;
+  background: var(--code-bg); color: var(--code-fg);
+  max-width: 100%; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--code-border);
+}
+.shell .question-reply-item dt { max-height: 240px; overflow-y: auto; }
+.shell .question-card[data-native-approval] legend { max-height: none; }
+.shell .question-reply-item .question-reply-value { margin: 6px 0 0; padding: 0; border-inline-start: 0; }
+.branch-group > .branch-tool, .branch-history > .branch-tool, #delete-dialog [data-delete-title] {
+  border-inline-start: 0; padding-inline-start: 0;
+}
+
+.reply-compose[data-mode="steer"], .reply-drawer > summary { background: var(--surface-subtle); }
+.reply-drawer[open] > summary, .reply-drawer > summary:hover { background: var(--surface-warm); }
+.shell .question-option, .reply-drawer > summary, .reply-compose textarea, .reply-actions button,
+.branch-open, [data-children] button, .branch-compose :is(textarea, select),
+#approval-content input:is([type="number"], [type="text"], [type="datetime-local"]) { border-radius: 8px; }
+.shell .question-option[aria-pressed="true"] { font-weight: 500; background: var(--surface-subtle); }
+
+#branch-dock [data-children], #branch-dock :is(button, select, .branch-turn strong) {
+  font-size: 12px; font-weight: 500;
+}
+#branch-dock :is(.branch-list span, .branch-list small, .branch-history small, .branch-target,
+  .branch-status, .branch-receipt, .branch-elapsed, .branch-turn time) {
+  font-size: 11.5px; font-weight: 400;
+}
+#branch-dock .branch-tabs {
+  display: inline-flex; width: fit-content; max-width: 100%; align-self: center;
+  gap: 2px; padding: 2px; min-height: 32px; border-radius: 999px;
+  border: 1px solid var(--border-soft); background: var(--surface-subtle);
+}
+#branch-dock .branch-tabs button {
+  flex: 0 0 auto; max-width: 100%; border: 0;
+  background: transparent; color: var(--ink-2); overflow-wrap: anywhere;
+}
+#branch-dock .branch-tabs button[aria-pressed="true"] {
+  background: var(--surface-warm); color: var(--ink); box-shadow: none;
+}
+#branch-dock .branch-tabs button[aria-pressed="false"]:enabled:hover { background: var(--agy-hover); color: var(--ink); }
+/* Use muted text on a solid surface instead of dimming text and fill together. */
+html :is(#branch-dock .branch-tabs, #conversation-menu, #more-menu, .picker-options,
+  .delete-actions, .native-resume footer, .model-settings-footer, .choice-actions,
+  .defaults-seg, #model-policy) button:disabled,
+html #codex-auto-read:disabled {
+  opacity: 1; color: var(--ink-3); background-color: var(--surface-subtle);
+  border-color: var(--border-soft); cursor: default;
+}
+html #branch-dock .branch-tabs button:disabled { font-weight: 400; }
+
+/* Toast, anchored popup, modal and inspection drawer. */
+html #session-feedback:not(:empty) {
+  background: var(--surface); border-color: var(--border); border-radius: 8px; box-shadow: var(--shadow-toast);
+}
+#session-feedback:not(:empty) {
+  width: max-content; max-width: calc(100vw - 32px); white-space: normal; overflow-wrap: anywhere; text-align: center;
+}
+:root {
+  --agy-material-weight: 96%;
+  --agy-material-filter: blur(16px) saturate(160%);
+}
+html[data-theme] :is(#more-menu, #conversation-menu, #codex-quota-card, #followup-tip, #effort-options,
+  .picker-options, .task-options, [popover]) {
+  background: var(--surface); border-color: var(--border); border-radius: 12px; box-shadow: var(--shadow-popup);
+}
+html[data-theme] :is(#more-menu, #conversation-menu, #codex-quota-card, .task-options) {
+  background-color: color-mix(in srgb, var(--surface) var(--agy-material-weight), transparent);
+  backdrop-filter: var(--agy-material-filter);
+}
+/* The child menu supplies the only translucent layer in nested history. */
+#task-picker .task-options:has(.conversation-more[aria-expanded="true"]) {
+  background-color: var(--surface); backdrop-filter: none;
+}
+html dialog:not(#inspection-dialog), html #dispatch-tools:has(.dsh-form) {
+  background: var(--surface); border-color: var(--border); border-radius: 16px; box-shadow: var(--shadow-modal);
+}
+html dialog#language-dialog { border-radius: 14px; }
+html[data-theme] dialog::backdrop, html[data-theme] dialog:is(.choice, #inspection-dialog, #delete-dialog)::backdrop {
+  background: var(--backdrop); backdrop-filter: blur(3px);
+}
+@media (prefers-reduced-transparency: reduce), (prefers-contrast: more) {
+  :root { --agy-material-weight: 100%; --agy-material-filter: none; }
+  html[data-theme] dialog::backdrop, html[data-theme] dialog:is(.choice, #inspection-dialog, #delete-dialog)::backdrop {
+    backdrop-filter: none;
+  }
+}
+html dialog#inspection-dialog {
+  background: var(--canvas); border: 0; border-left: 1px solid var(--border-soft);
+  border-radius: 16px 0 0 16px; box-shadow: var(--shadow-drawer);
+}
+@media (max-width: 480px) {
+  html dialog#inspection-dialog { border-radius: 0; border: 0; box-shadow: none; }
+}
+#inspection-dialog .iw-top, #inspection-dialog #iw-foot, #inspection-dialog .iw-group {
+  background: var(--surface); border-color: var(--border-soft);
+}
+#inspection-dialog .iw-group > :first-child { border-top-left-radius: 9px; border-top-right-radius: 9px; }
+#inspection-dialog .iw-group > :last-child { border-bottom-left-radius: 9px; border-bottom-right-radius: 9px; }
+#inspection-dialog .iw-brand { width: 34px; height: 34px; }
+#inspection-dialog .iw-primary, #inspection-dialog .iw-option:has(:checked) .iw-symbol {
+  background: var(--action); color: var(--on-action);
+}
+#inspection-dialog .iw-primary:hover:enabled { background: var(--action); filter: brightness(.94); }
+#inspection-dialog input:is([type="checkbox"], [type="radio"]) { accent-color: var(--action); }
+@media (forced-colors: none) {
+  #inspection-dialog .iw-option input:checked { background: var(--action); border-color: var(--action); }
+  #inspection-dialog .iw-option input:checked::after { border-color: var(--on-action); }
+}
+
+/* Dialog typography and controls. */
+html dialog:is(.choice, #delete-dialog, #inspection-dialog) h2,
+.native-resume strong { font-size: 17px; font-weight: 500; letter-spacing: -.015em; }
+html dialog#first-choice h2 { font-size: 20px; }
+html dialog#release-dialog h2 { font-size: 24px; line-height: 1.25; }
+#first-choice .choice-pick {
+  background: var(--surface-subtle); border-color: var(--border-soft); border-radius: 10px; box-shadow: none;
+}
+#first-choice .choice-pick:hover:enabled { background: var(--surface-warm); border-color: var(--tone); }
+.pick-medal { box-shadow: none; }
+.reopen-choice, .retry-detect, .release-buttons button, .cli-update-row button, .location-body button,
+.language-options button, #choice-effort, #choice-dsh-settings, #tools-body .copy-path, #model-id,
+#model-picker-btn, #model-confirm, #next-effort, #dispatch-tools .primary,
+#dispatch-tools .dsh-form .primary, #defaults-confirm, .defaults-model-btn,
+#dsh-browse, .dsh-pages .tool-field input, .tool-field input, .dsh-pages .picker-trigger,
+.picker-trigger, .picker-trigger.history-scope, .field-picker.picker-trigger, .picker-options [role="option"],
+#more-menu button, #conversation-menu button, .native-resume :is(input, textarea),
+.native-resume button:not(.picker-trigger, [role="option"]), .goal-history button, .goal-history-btn,
+#inspection-dialog :is(button, input[type="search"]), #inspection-dialog .iw-pair input[type="number"] {
+  border-radius: 8px;
+}
+#inspection-dialog .iw-tags button, #inspection-dialog .iw-state { border-radius: 6px; }
+.workspace-options { border-radius: 10px; }
+#inspection-dialog nav button[aria-pressed="true"], #inspection-dialog .iw-scope [aria-pressed="true"] {
+  font-weight: 500; box-shadow: none;
+}
+#inspection-dialog .iw-list label:has(:checked), .workspace-options button[aria-pressed="true"],
+.language-options button[aria-pressed="true"], .picker-options [role="option"][aria-selected="true"] {
+  background: var(--surface-warm); font-weight: 500;
+}
+#model-picker-btn, .picker-trigger, .picker-options [role="option"], .language-options button,
+.workspace-options button, #workspace-location summary,
+.dsh-pages .tool-field input, .dsh-pages .picker-trigger, #conversation-menu button {
+  font-size: 13px; font-weight: 500;
+}
+.picker-trigger > span { line-height: 1.4; }
+#next-effort { font-weight: 500; }
+#inspection-dialog :is(button, input, textarea), #approval-content :is(legend, label) { font-variant-numeric: tabular-nums; }
+#dsh-review summary:hover, .dsh-info:is(:hover, [aria-expanded="true"]) { color: var(--accent-text); }
+
+#defaults-dialog .defaults-seg, #model-settings #model-policy, #dispatch-tools #dsh-tabs,
+#inspection-dialog nav, #inspection-dialog .iw-scope {
+  gap: 3px; padding: 3px; border: 1px solid var(--border-soft); border-radius: 999px;
+  background: var(--surface-subtle);
+}
+#dispatch-tools #dsh-tabs { align-items: stretch; }
+#dispatch-tools #dsh-tabs button { flex: 1; min-width: 0; justify-content: center; padding-inline: 8px; }
+#dsh-tabs [aria-selected="true"]::after { content: none; }
+#defaults-dialog .defaults-seg button, #model-policy button, #dsh-tabs button,
+#inspection-dialog nav button, #inspection-dialog .iw-scope button {
+  border-color: transparent; border-radius: 999px; background: transparent; color: var(--ink-2);
+  min-height: 30px; height: 30px; padding-block: 0;
+  font: 500 12.5px/1 var(--sans); box-shadow: none;
+}
+#defaults-dialog .defaults-seg button { padding-inline: 10px; }
+#defaults-dialog .defaults-seg button:where(:enabled:hover), #model-policy button:where(:enabled:hover),
+#dsh-tabs button:where(:enabled:hover), #inspection-dialog nav button:where(:enabled:hover),
+#inspection-dialog .iw-scope button:where(:enabled:hover) {
+  background: var(--agy-hover); color: var(--ink);
+}
+#defaults-dialog .defaults-seg button[aria-pressed="true"], #model-policy button[aria-pressed="true"],
+#dsh-tabs button[aria-selected="true"], #inspection-dialog nav button[aria-pressed="true"],
+#inspection-dialog .iw-scope button[aria-pressed="true"] {
+  background: var(--surface-warm); border-color: transparent; color: var(--accent-text); font-weight: 500;
+}
+html[data-theme="light"] :is(#defaults-dialog .defaults-seg button[aria-pressed="true"],
+  #model-policy button[aria-pressed="true"], #dsh-tabs button[aria-selected="true"],
+  #inspection-dialog nav button[aria-pressed="true"], #inspection-dialog .iw-scope button[aria-pressed="true"]) {
+  background: var(--surface);
+  box-shadow: 0 1px 2px rgb(15 23 42 / 8%), 0 0 0 1px var(--border-soft);
+}
+
+/* Whole-pixel line boxes keep the last card 14px above the footer at scroll end. */
+#defaults-dialog { padding-block: round(nearest, clamp(14px, 4vw, 22px), 1px); }
+#defaults-dialog #defaults-body {
+  gap: 16px; padding: 2px 8px 14px 0;
+  margin-inline-end: -14px; scrollbar-gutter: stable;
+}
+#defaults-dialog .model-field-heading {
+  font-size: 13px; font-weight: 600; line-height: 18px; min-height: 22px; margin-bottom: 6px;
+}
+#defaults-dialog .defaults-model-links {
+  border: 1px solid var(--border-soft); border-radius: 12px;
+  background: var(--surface-subtle); overflow: hidden;
+}
+#defaults-dialog .defaults-model-links button.defaults-model-btn {
+  padding: 11px 14px; gap: 3px 12px; border: 0; border-radius: 0;
+  background: transparent; transition: background-color 140ms ease;
+  font: 500 13px/17px var(--sans); outline-offset: -2px;
+}
+#defaults-dialog .defaults-model-links button.defaults-model-btn:not([hidden]) + button.defaults-model-btn:not([hidden]) {
+  border-top: 1px solid var(--border-soft);
+}
+#defaults-dialog .defaults-model-links button.defaults-model-btn:hover:enabled { background: var(--surface-warm); }
+#defaults-dialog .defaults-model-btn > small, #defaults-body .model-note {
+  font: 400 11.5px/17px var(--sans);
+}
+#defaults-dialog .model-settings-footer {
+  padding-top: 14px; border-top: 1px solid var(--border-soft);
+}
+
+#model-settings #model-policy { box-sizing: border-box; width: 100%; }
+#model-settings #model-settings-body {
+  /* Keep the 6px scrollbar outside the field edge even on short screens. */
+  scrollbar-gutter: stable;
+  margin-inline: -8px -14px;
+  padding-inline: 8px;
+}
+/* List selection and manual entry share one slot, including focus and the
+   text origin. Keep the host's hidden states and automatic input focus. */
+#model-settings :is(#model-picker, #model-manual) {
+  height: 38px; min-height: 38px; margin: 0;
+}
+#model-settings :is(#model-picker-btn, #model-id) {
+  box-sizing: border-box; width: 100%; height: 38px; min-height: 38px;
+  margin: 0; padding: 0 12px; border: 1px solid var(--border); border-radius: 8px;
+  background: var(--surface); box-shadow: none; color: var(--ink);
+  font: 500 13px/1.4 var(--sans); font-variant-numeric: tabular-nums;
+  transition: border-color 120ms ease;
+}
+/* Match the native single-line editor's internal text baseline. */
+#model-settings #model-picker-value { line-height: 19px; }
+#model-settings :is(#model-picker-btn, #model-id):where(:enabled:hover) {
+  border-color: color-mix(in srgb, var(--ink) 18%, var(--border));
+}
+#model-settings :is(#model-picker-btn, #model-id):is(:focus, [aria-expanded="true"]) {
+  outline: 0 none !important;
+  border-color: color-mix(in srgb, var(--action) 60%, var(--border));
+}
+@media (forced-colors: active) {
+  #model-settings :is(#model-picker-btn, #model-id):is(:focus, [aria-expanded="true"]) {
+    border-color: Highlight !important;
+  }
+}
+#model-settings #next-effort { height: 34px; padding-block: 0; }
+#model-settings #next-effort,
+#dispatch-tools :is(.tool-field input:not([type="checkbox"], [type="radio"]), .picker-trigger):not(.is-placeholder),
+#defaults-dialog .picker-trigger:not(.is-placeholder) {
+  border-color: var(--border); border-radius: 8px; background: var(--surface);
+  color: var(--ink); font-size: 13px; font-weight: 500;
+}
+#model-settings #next-effort:enabled:hover,
+:is(#dispatch-tools, #defaults-dialog) .picker-trigger:enabled:hover { background: var(--surface-warm); }
+
+#model-settings :is(#model-picker-btn, #next-effort):disabled,
+:is(#dispatch-tools, #defaults-dialog) .picker-trigger:disabled { color: var(--ink-2); }
+#model-settings #next-effort[data-agy-persistent="1"],
+#model-settings[data-agy-catalog-loading="1"] #next-effort[data-agy-persistent="1"]:disabled {
+  background: var(--agy-persist-bg); border-color: var(--agy-persist-border);
+  color: var(--agy-persist-fg);
+}
+#model-settings #next-effort[data-agy-persistent="1"]:enabled:hover {
+  background: var(--agy-persist-hover); border-color: var(--agy-persist-border);
+}
+#model-settings #next-effort[data-agy-persistent="1"] #effort-value {
+  display: inline-flex; align-items: center; gap: 6px;
+}
+#model-settings #next-effort[data-agy-persistent="1"] #effort-value::before {
+  content: ""; display: block; width: 15px; height: 15px; flex: none;
+  background-color: var(--agy-persist-icon);
+  -webkit-mask: var(--agy-infinity-mark) center / contain no-repeat;
+  mask: var(--agy-infinity-mark) center / contain no-repeat;
+}
+
+/* Leave room for an effort warning. A real catalog error uses 24px of the
+   33px divider gap, keeping the effort row in place even on failure. */
+#model-settings[data-executor="codex"] .model-section { margin-top: 16px; }
+#model-settings[data-executor="codex"] #catalog-status { line-height: 18px; }
+#model-settings[data-executor="codex"]:not([data-agy-catalog-loading]):has(#catalog-status:not(:empty)) #effort-picker {
+  margin-top: 9px; padding-top: 0; border-top: 0;
+}
+
+/* Reserve the same 6px gap and 18px line for known and custom models.
+   Longer diagnostics can still wrap and scroll inside the settings body. */
+#model-settings #effort-model {
+  display: block; margin-top: 6px; min-height: 18px; line-height: 18px;
+}
+#model-settings[data-agy-catalog-loading="1"] #catalog-status { display: none !important; }
+#model-settings[data-agy-catalog-loading="1"] #effort-model { visibility: hidden; }
+/* Fit a two-line validation message beside Confirm in the existing 38px footer. */
+#model-settings .model-settings-footer {
+  min-height: 38px; padding-top: 6px; align-items: flex-end; gap: 12px;
+}
+#model-settings #model-confirm { flex: none; }
+#model-settings .model-settings-footer #model-status {
+  align-self: center; min-width: 0; margin: 0 auto 0 0;
+  max-height: min(64px, 20dvh); overflow: auto; font: 400 11.5px/16px var(--sans);
+}
+#model-settings:has(#model-id[aria-invalid="true"]) #model-status { color: var(--crimson); }
+#model-settings[data-agy-catalog-loading="1"] :is(#model-picker-btn, #next-effort):disabled {
+  opacity: 1;
+  transition-duration: 0s !important;
+}
+/* Only the editable picker becomes enabled when the catalog arrives. */
+#model-settings[data-agy-catalog-loading="1"] #next-effort:disabled,
+#model-settings[data-agy-catalog-loading="1"]:has(#model-manual-toggle:not([hidden])) #model-picker-btn:disabled {
+  color: var(--ink);
+}
+#model-settings[data-agy-catalog-loading="1"]:not([data-agy-catalog-slow])
+  #model-preset:has(#model-manual-toggle:not([hidden])) #model-picker-btn:disabled svg {
+  visibility: visible;
+}
+
+/* Reuse the chevron's space without moving or truncating the model name. */
+#model-settings[data-agy-catalog-slow="1"] #model-picker { position: relative; }
+#model-settings[data-agy-catalog-slow="1"] #model-picker::after {
+  content: "";
+  position: absolute; inset-block: 0; inset-inline-end: 13px; margin-block: auto;
+  box-sizing: border-box; width: 14px; height: 14px;
+  border: 2px solid var(--border); border-top-color: var(--accent-text); border-radius: 50%;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #model-settings[data-agy-catalog-slow="1"] #model-picker::after { animation: spin .75s linear infinite; }
+}
+
+/* Restore visible keyboard focus where the host suppresses outlines. */
+html :is(button, a[href], input, textarea, select, summary, [tabindex]:not([tabindex="-1"]),
+  #picker-search, #single-heading):focus-visible {
+  outline: 1px solid var(--agy-focus) !important;
+}
+@supports not selector(:focus-visible) {
+  html :is(button, a[href], input, textarea, select, summary, [tabindex]):focus {
+    outline: 1px solid var(--agy-focus) !important; outline-offset: -1px;
+  }
+}
+/* The host can restore focus after a redraw. Keep the selected card's own
+   1px border and give borderless controls a keyboard-only inset cue. */
+html :is(.mt-card, .side-item, .side-item button, .task-option, .proj-head,
+  .trace-summary, .step-box > summary, #codex-context > summary, .agy-scope-seg button,
+  #model-policy button, .defaults-seg button, .branch-tabs button, #dsh-tabs button):focus {
+  outline: 0 none !important;
+  &:focus-visible:not(.mt-card) { box-shadow: inset 0 0 0 1px var(--agy-focus); }
+  @media (forced-colors: active) {
+    &:focus-visible { text-decoration: underline !important; }
+  }
+}
+#multi-task-deck .mt-deck-list .mt-card:not(.is-selected):focus-visible {
+  border-color: color-mix(in srgb, var(--action) 28%, var(--border));
+}
+
+/* High-contrast and forced-colors accessibility. */
+@media (prefers-contrast: more) {
+  html[data-theme], html[data-theme][data-route], html[data-theme] [data-executor] {
+    --border: var(--ink-3); --border-soft: var(--ink-3);
+    --bubble-ag-border: var(--ink-3); --code-border: var(--ink-3);
+    --agy-check-border: var(--ink-2);
+    --agy-persist-border: var(--agy-persist-fg);
+  }
+  html[data-theme] :is(dialog, [popover], #more-menu, #conversation-menu, .task-options, .mt-card,
+    .reply-card, .reply-compose, .trace-drawer, .workspace-options, .defaults-model-links, .bubble-dispatch,
+    button, input, select, textarea):not(:focus-visible) {
+    border-color: var(--ink-3) !important;
+  }
+  html[data-theme] :is(button[aria-pressed="true"], [aria-current="true"], [aria-selected="true"],
+    .side-item.active, .mt-card.is-selected, .fast-track, .model-settings-footer button,
+    .release-buttons button, .delete-actions button):not(:focus-visible) {
+    outline: 1px solid var(--accent-text); outline-offset: -1px;
+  }
+}
+@media (forced-colors: active) {
+  html :is(button, a[href], input, textarea, select, summary, [tabindex], #picker-search, #single-heading):focus-visible {
+    outline-color: Highlight !important;
+  }
+  .shell .side-item.active, .shell .mt-card.is-selected, #branch-dock .branch-tabs button[aria-pressed="true"],
+  .shell .task-option[aria-current="true"], .branch-list button[aria-pressed="true"] {
+    outline: 1px solid Highlight; outline-offset: -2px;
+  }
+}
+
+/* Keep progress, completion and scrolling under the monitor's control. */
+@media (prefers-reduced-motion: no-preference) {
+  .shell :is(.icon-btn, .ctrl-input, .side-item, .proj-head, .task-option, .mt-card, .trace-drawer,
+    .reply-drawer > summary, .fast-track, .subagent-track, .choice-pick, #route-options, #route-options button,
+    #model-settings-btn, #workspace-btn, #language-btn, #codex-quota-btn),
+  #more-menu button, #conversation-menu button, .picker-options [role="option"],
+  #inspection-dialog button, #inspection-dialog nav button {
+    transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  }
+  #route-options::before, .fast-thumb, .subagent-thumb, .pick-arrow, .proj-chevron,
+  .trace-chevron, .picker-trigger::after, .icon-btn svg {
+    transition: transform 180ms cubic-bezier(.22, 1, .36, 1), color 120ms ease, background-color 120ms ease, opacity 120ms ease;
+  }
+  .shell details.trace-drawer[open] > .trace-body {
+    animation-duration: 180ms; animation-timing-function: cubic-bezier(.22, 1, .36, 1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .choice-pick:hover:enabled .pick-arrow { transform: none; }
+}
+
+/* The pane width includes toolbar padding and follows sidebar resizing. */
+html:not([data-agy-mode="glance"]) #chat-pane {
+  container: agy-toolbar / inline-size;
+}
+#chat-pane > .chat-header { --agy-tool-icon: 14px; }
+html:not([data-agy-mode="glance"]) #chat-pane > .chat-header {
+  --agy-route-gap: 6px;
+  --agy-tool-gap: 4px;
+  --agy-tool-pad: 8px;
+  --agy-track: 46px;
+  display: flex; flex-flow: row nowrap; align-items: center;
+  min-width: 0; gap: var(--agy-route-gap); padding: 8px 16px;
+
+  /* Flex at all three levels makes the native grid rows inapplicable. */
+  &::after, & #route-control::after { content: none !important; }
+  & #route-control:not([hidden]), & .route-settings, & .header-controls {
+    display: flex; flex-flow: row nowrap; align-items: center;
+    min-width: 0; margin: 0; gap: var(--agy-route-gap);
+  }
+  & .header-controls {
+    flex: none; margin-inline-start: auto; gap: var(--agy-tool-gap);
+    font: 500 12px/1.4 var(--sans);
+  }
+  & .update-anchor { display: contents; }
+  & #route-fast:not([hidden]) { display: flex; flex: none; order: 0; }
+  & #route-fast .fast-word { display: inline !important; }
+  & #route-fast .fast-track { --track-width: var(--agy-track); }
+  & :is(#model-settings-btn, #workspace-btn, #codex-quota-btn) {
+    padding-inline: var(--agy-tool-pad); gap: var(--agy-label-gap, 5px);
+  }
+  & :is(#model-settings-btn, #workspace-btn, #codex-quota-btn) > svg {
+    display: block; flex: none; width: var(--agy-tool-icon); height: var(--agy-tool-icon);
+  }
+  & #workspace-btn { margin: 0; flex: none; }
+  & #workspace-btn > svg:last-child { width: 12px; height: 12px; }
+  & #codex-quota-btn { width: auto; flex: none; }
+  & #model-settings-btn { container-type: normal; flex: 0 1 auto; min-width: 0; max-width: 100%; }
+  & #model-entry-value, & #workspace-current {
+    flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  & #model-entry-value { max-width: clamp(168px, 18vw, 260px); }
+  & #thread-meta { display: none; }
+}
+
+@media (width < 820px) {
+  #chat-pane { --agy-single-pane: 1; }
+}
+@container agy-toolbar (width < 620px) or ((width < 640px) and style(--agy-single-pane: 1)) {
+  html:not([data-agy-mode="glance"]) #chat-pane > .chat-header {
+    --agy-route-gap: 4px; --agy-tool-pad: 7px; --agy-track: 40px;
+    --agy-label-gap: 4.5px;
+    padding: 7px 12px;
+    & #route-fast .fast-switch { padding-inline: 0; gap: 4.5px; }
+    & :is(#model-settings-btn, #workspace-btn, #codex-quota-btn) { border-width: 0; }
+    & :is(#model-entry-value, #workspace-btn, #codex-quota-btn) { font-size: 11.5px; }
+    & #model-entry-effort[data-agy-persistent] { padding-inline: 5px; gap: 3px; font-size: 11px; }
+  }
+}
+@media (width >= 1240px) {
+  html:not([data-agy-mode="glance"]) #chat-pane > .chat-header {
+    --agy-tool-gap: 6px; --agy-tool-pad: 9px;
+    padding: 8px 20px;
+    /* Inherited model names come from the selected turn, not a fixed preset. */
+    & #model-settings-btn.follows-config { min-width: 168px; }
+    /* The host temporarily writes a raw task title here. Even invisible
+       flex items otherwise wrap that text and push the whole log down. */
+    & #thread-meta {
+      display: flex; flex-direction: column; justify-content: center;
+      flex: 1 1 0; min-width: 0; height: 28px; overflow: hidden; white-space: nowrap;
+    }
+  }
+  #chat-pane .chat-header:has(#route-control:not([hidden])) #thread-meta {
+    padding-inline-start: 14px;
+    border-inline-start: 1px solid var(--border-soft);
+  }
+  #thread-meta .thread-title-group { display: flex; align-items: center; min-width: 0; }
+  #thread-meta .thread-title-row, #thread-meta .thread-sub .who,
+  #thread-meta .info > [data-agy-dup] { display: none !important; }
+  #chat-pane .chat-header #thread-meta .thread-sub {
+    display: flex; min-width: 0; margin: 0;
+    font: 400 12px/1.4 var(--sans); font-variant-numeric: tabular-nums;
+  }
+  #thread-meta .info { display: flex; min-width: 0; flex-wrap: nowrap; gap: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  #thread-meta .info > span { margin: 0; }
+  #thread-meta .info > span:last-child { overflow: hidden; text-overflow: ellipsis; }
+  #thread-meta:not(:has(.info)) { visibility: hidden; }
+}
+
+/* Clean sidebar conversation hierarchy; preserve model name with softer contrast so timestamps never compress. */
+#side-list .history-chat-title {
+  display: block; list-style: none; padding: 5px 6px; border-radius: 7px;
+  font: 500 13px/18px var(--sans); color: var(--ink);
+}
+#side-list .history-chat-title::-webkit-details-marker { display: none; }
+#side-list .history-chat-title::before {
+  content: ""; display: inline-block; box-sizing: border-box; vertical-align: 2px; margin: 0 8px 0 2px;
+  width: 6px; height: 6px; border: solid var(--ink-2); border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+#side-list .history-chat[open] > .history-chat-title::before { transform: translateY(-1px) rotate(45deg); }
+.shell .side-item .dir-icons:has(> .mini-arrow) > :is(.mini-icon:first-child, .mini-arrow) {
+  display: none;
+}
+.session-fields { gap: 6px; }
+.session-fields .when { flex: none; color: var(--ink-2); }
+.shell .session-fields .rounds { display: inline; flex: none; color: var(--ink-3); }
+/* The time and round count stay intact while the model absorbs the shrink. */
+@container (max-width: 144px) {
+  .shell .session-fields .rounds { display: none; }
+}
+.shell :is(.side-item, .task-option):enabled:active .session-fields .model { color: var(--ink-2); }
+@container (width < 225px) {
+  .shell .session-fields.same-second { flex-wrap: wrap; gap: 2px 6px; }
+  .shell .session-fields.same-second .when { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+  .shell .session-fields.same-second .model { display: block; max-width: 100%; }
+}
+.session-fields .model {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+  font-family: var(--sans); color: var(--ink-3);
+}
+
+/* Full-width workbench for Codex trace & code output (capped by 960px #chat-feed), keeping right-aligned user prompts bubble-sized. */
+.shell :is(#chat-feed, .agy-feed-still) .codex-col { width: 100%; max-width: 100%; }
+.shell :is(#chat-feed, .agy-feed-still) .ag-col { max-width: 84%; }
+
+/* In split view the sidebar owns navigation. Only the selected live task
+   keeps its progress meter above the log, independent of the saved deck size. */
+@media (min-width: 820px) {
+  #chat-pane :is(#single-owner, #multi-task-deck) { display: none !important; }
+  #chat-pane #multi-task-deck:not([hidden]):has(#multi-deck-list > .mt-card.is-selected[data-status="running"]) {
+    display: block !important; padding: 7px 14px !important;
+  }
+  #chat-pane #multi-task-deck :is(.mt-deck-head, #deck-pages, #mt-divider, .mt-card-bottom),
+  #chat-pane #multi-deck-list > .mt-card:not(.is-selected[data-status="running"]) {
+    display: none !important;
+  }
+  #chat-pane #multi-task-deck #multi-deck-list {
+    display: grid !important; grid-template-columns: minmax(0, 1fr) !important;
+    grid-template-rows: var(--agy-deck-compact); height: auto !important; max-height: none !important;
+    overflow: hidden !important; scrollbar-gutter: auto; margin-inline: 0 !important; padding: 1px 6px !important;
+  }
+  #chat-pane #multi-deck-list > .mt-card.is-selected[data-status="running"] {
+    display: grid !important; grid-template-rows: 20px; place-self: stretch;
+    height: var(--agy-deck-compact) !important; padding-block: 6px; border-radius: 8px;
+    transform: none !important; width: auto !important; opacity: 1 !important; cursor: default;
+  }
+}
+
+#multi-task-deck .mt-title { color: var(--ink); }
+#approval-extensions { font-family: var(--mono); }
+#workspace-dialog .location-path code { font: 500 12px/1.65 var(--sans); color: var(--code-fg); }
+:is(#dsh-folder, .workspace-path > code,
+  .workspace-path:is([data-key$=":worktree"], [data-key$=":inplace"]) > div:nth-of-type(2)) {
+  font-family: var(--sans);
+}
+.mt-disambig, #model-id, #model-options [data-model], #model-settings-btn.has-preset #model-entry-value,
+.usage-details dd, #monitor-version {
+  font-family: var(--sans); font-variant-numeric: tabular-nums;
+}
+.step-note .step-text, .session-owner, .mt-activity, .thread-sub .info { font-family: var(--sans); }
+
+/* Execution column and disclosures. The host still controls sticky positioning. */
+html[data-theme] .model-tag .run-fast { background: transparent; color: var(--ink-2); }
+html[data-theme] .model-tag .run-fast svg { width: 12px; height: 12px; }
+.round-pair { --agy-exec-axis: 40px; }
+/* Only the model yields space. Keep the same geometry in a loading preview. */
+:is(#chat-feed, .agy-feed-still) .speaker-line {
+  flex-wrap: nowrap; align-items: center; min-width: 0; max-width: 100%; column-gap: 8px;
+  & .followup-method { display: none !important; }
+  & > :is(.avatar, .speaker-name, .round-tag, .speaker-time, .live-chip, .ws-tag) {
+    flex: none; white-space: nowrap;
+  }
+  & > .model-tag {
+    display: inline-flex; align-items: center; gap: 6px;
+    flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis;
+    white-space: nowrap; text-align: start;
+  }
+  & > .model-tag:empty { display: none; }
+  & .agy-run-model {
+    flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+  & .agy-run-effort {
+    display: inline-flex; align-items: center; gap: 6px; flex: none;
+    white-space: nowrap; color: var(--ink-3);
+  }
+  & .run-fast { flex: none; margin-inline-start: 0; }
+}
+.round-pair .exec-align-left { padding-left: var(--agy-exec-axis); }
+.round-pair > .reply-drawer { width: 100%; padding-left: var(--agy-exec-axis); }
+#chat-feed :is(.workspace-path, .usage-details, .reply-drawer) > summary {
+  display: flex; align-items: center; width: fit-content; max-width: 100%; min-height: 28px;
+  list-style: none; gap: 8px; padding: 4px 8px 4px 0; cursor: pointer;
+  font: 500 12px/1.5 var(--sans); color: var(--ink-2); background: transparent;
+}
+#chat-feed :is(.workspace-path, .usage-details, .reply-drawer) > summary:hover { color: var(--ink); }
+#chat-feed :is(.workspace-path, .usage-details, .reply-drawer) > summary::-webkit-details-marker { display: none; }
+#chat-feed :is(.workspace-path, .usage-details, .reply-drawer) > summary::before,
+#chat-feed .trace-chevron {
+  flex: none; box-sizing: border-box; width: 6px; height: 6px; margin: 0 2px;
+  font-size: 0; border: solid var(--ink-2); border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg);
+}
+#chat-feed :is(.workspace-path, .usage-details, .reply-drawer) > summary::before { content: ""; }
+#chat-feed :is(.workspace-path, .usage-details, .reply-drawer)[open] > summary::before,
+#chat-feed .trace-drawer[open] > .trace-summary .trace-chevron { transform: translateY(-1px) rotate(45deg); }
+@media (prefers-reduced-motion: no-preference) {
+  #side-list .history-chat-title::before,
+  #chat-feed :is(.workspace-path, .usage-details, .reply-drawer) > summary::before {
+    transition: transform 160ms ease;
+  }
+}
+
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) {
+  box-sizing: border-box; width: 100%;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 0;
+  margin-top: 8px; padding: 0; border-radius: 16px;
+  border: 1px solid var(--border); background: var(--surface);
+  overflow: visible;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent][data-mode="steer"]:not(.question-card) {
+  border-color: color-mix(in srgb, var(--provider) 34%, var(--border));
+  background: color-mix(in srgb, var(--agy-tint) 32%, var(--surface));
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card):focus-within {
+  border-color: color-mix(in srgb, var(--ag-accent) 52%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ag-accent) 10%, transparent);
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent][data-mode="steer"]:not(.question-card):focus-within {
+  border-color: color-mix(in srgb, var(--provider) 58%, var(--border));
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--provider) 12%, transparent);
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > textarea {
+  flex: 1 0 100%; width: 100%; min-height: 48px; max-height: 220px;
+  field-sizing: content; resize: none;
+  padding: 12px 16px 10px; background: transparent; border: 0; box-shadow: none; border-radius: 0;
+  font: 400 13px/1.55 var(--sans); color: var(--ink);
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > textarea::placeholder {
+  font: 400 13px/1.55 var(--sans); color: var(--ink-3);
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > textarea:focus-visible {
+  outline: none !important;
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > :is(.recipient-choice, .receipt-choice) {
+  display: inline-flex; flex: 0 1 auto; align-items: center; gap: 6px;
+  margin: 0 0 10px 14px; max-width: calc(100% - 28px); min-width: 0;
+  font: 400 12px/1.4 var(--sans); color: var(--ink-2); white-space: nowrap;
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > :is(.recipient-choice, .receipt-choice) .field-picker.picker-trigger {
+  min-height: 28px; height: 28px;
+  padding: 0 10px 0 12px; gap: 7px; border-radius: 999px;
+  border: 1px solid var(--border-soft); background: var(--surface-warm);
+  font: 500 12px/1.3 var(--sans); color: var(--ink);
+  white-space: nowrap;
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > .receipt-choice .field-picker.picker-trigger {
+  width: auto; max-width: min(260px, 60vw);
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > .recipient-choice {
+  flex-wrap: wrap; white-space: normal; overflow-wrap: anywhere;
+}
+/* Let a long ownership question wrap above the picker instead of shrinking it. */
+.recipient-choice > .field-picker.picker-trigger {
+  flex: none; width: min(228px, calc(100vw - 116px)); max-width: 100%; justify-content: space-between;
+}
+.recipient-choice > .field-picker.picker-trigger > span {
+  flex: 1 1 auto; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+html[data-theme="light"] #chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > :is(.recipient-choice, .receipt-choice) .field-picker.picker-trigger {
+  background: var(--surface-subtle);
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > :is(.recipient-choice, .receipt-choice) .field-picker.picker-trigger.is-placeholder {
+  color: var(--ink-2); font-weight: 400;
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > :is(.recipient-choice, .receipt-choice) .field-picker.picker-trigger:enabled:hover {
+  background: color-mix(in srgb, var(--surface-warm) 78%, var(--ink) 6%); border-color: var(--border); color: var(--ink);
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > :is(.recipient-choice, .receipt-choice) .field-picker.picker-trigger::after {
+  width: 5px; height: 5px; margin: -2px 1px 0 0;
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > :is(.recipient-choice, .receipt-choice) select:not([hidden]) {
+  min-height: 28px; padding: 0 10px; border-radius: 999px;
+  border: 1px solid var(--border-soft); background: var(--surface-subtle);
+  color: var(--ink); font: 500 12px/1.3 var(--sans);
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > .reply-actions {
+  flex: 1 0 100%; display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-top: 0; padding: 7px 10px 7px 14px;
+  border-top: 1px solid var(--border-soft);
+  background: color-mix(in srgb, var(--surface-subtle) 45%, var(--surface));
+  border-bottom-left-radius: 15px; border-bottom-right-radius: 15px;
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card):has(> [role="alert"]:not([hidden])) > .reply-actions {
+  border-bottom-left-radius: 0; border-bottom-right-radius: 0;
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > .reply-actions small {
+  font: 400 11.5px/1.45 var(--sans); color: var(--ink-3); min-width: 0;
+}
+#chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card) > [role="alert"]:not([hidden]) {
+  flex: 1 0 100%; margin: 0; padding: 8px 16px 10px;
+  border-top: 1px solid var(--border-soft); color: var(--crimson);
+  font: 400 12px/1.5 var(--sans);
+}
+#chat-feed .reply-actions button {
+  flex: none; letter-spacing: .01em; cursor: pointer;
+  border: 1px solid transparent; background: var(--action); color: var(--on-action);
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, filter 120ms ease;
+}
+#chat-feed .reply-actions button:hover:enabled { filter: brightness(.93); }
+html[data-theme="dark"] #chat-feed .reply-actions button:hover:enabled { filter: brightness(1.07); }
+#chat-feed .reply-actions button:disabled {
+  background: var(--surface-warm); color: var(--ink-3);
+  border-color: var(--border-soft); opacity: 1; cursor: default; filter: none;
+}
+@media (forced-colors: active) {
+  #chat-feed .reply-drawer > .reply-compose[data-parent]:not(.question-card):focus-within {
+    outline: 2px solid Highlight; outline-offset: 2px; box-shadow: none;
+  }
+}
+
+:root { --agy-feed-width: 960px; }
+#chat-scroll { position: relative; scrollbar-gutter: stable; }
+#chat-scroll > #chat-feed { max-width: var(--agy-feed-width); transition: none !important; }
+#chat-feed:empty, #chat-feed:not(:has(*)) {
+  color: var(--ink-3); font-size: 12.5px; padding: 18px 4px; gap: 0;
+}
+/* A long feed can still be scrolled near its end while the preview is loading. */
+#chat-feed:not(:has(*)):not(:empty)::before {
+  content: ""; flex: 0 0 var(--agy-preview-scroll, 0px);
+}
+/* Keep the host's text node intact. The still is inert and never participates
+   in the feed's reconciliation or its vertical flow. */
+#chat-feed[data-agy-loading-grace="1"]:not(:has(*)) { color: transparent; opacity: 0; }
+#chat-scroll > .agy-feed-still {
+  position: absolute; inset: 0 0 auto; margin-inline: auto;
+  overflow: clip; contain: strict; pointer-events: none; user-select: none;
+}
+.agy-feed-still > .round-pair { position: absolute; inset-inline: 0; }
+.agy-feed-still * { animation-play-state: paused !important; transition: none !important; }
+
+/* Expanded dispatch keeps the host's original scroll container. */
+.shell .prompt-full[data-agy-md="rendered"] {
+  white-space: normal; max-height: 460px; padding: 12px 14px; background: var(--surface);
+}
+.agy-prompt-md { overflow-wrap: anywhere; }
+.agy-prompt-md > :first-child { margin-top: 0; }
+.agy-prompt-md > :last-child { margin-bottom: 0; }
+.agy-prompt-md .md-code { white-space: pre; word-break: normal; tab-size: 2; }
+.agy-prompt-md a { color: var(--ag-accent); text-underline-offset: 3px; }
+.shell .bubble-dispatch .prompt-full[data-agy-md="rendered"] {
+  background: transparent; border: 0; border-radius: 0; padding: 2px 0 4px; margin: 0;
+}
+
+/* === v4.1: Apple-native Radio & Checkbox, Pill Grammar, Typography Balance & Narrow Layout === */
+
+/* 1. Modern hollow ring-and-dot radio buttons (.workspace-options & native radio inputs) */
+.workspace-options { border-radius: 12px; border-color: var(--border-soft); }
+.workspace-options button {
+  grid-template-columns: 16px minmax(0, 1fr); gap: 3px 11px; padding: 12px 14px;
+  font-size: 13px; font-weight: 500; color: var(--ink);
+}
+.workspace-options button + button { border-top-color: var(--border-soft); padding-top: 11px; }
+#workspace-dialog .workspace-options button { line-height: 19px; }
+#workspace-dialog .workspace-options small { font-size: 11.5px; line-height: 18px; }
+.workspace-options button::before {
+  box-sizing: border-box; width: 16px; height: 16px; margin-top: 2px; border-radius: 999px;
+  border: 1.5px solid var(--agy-check-border); background: transparent;
+  transition: border-color 140ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+.workspace-options button:hover:enabled:not([aria-pressed="true"])::before {
+  border-color: var(--agy-check-hover-border); background: var(--agy-hover);
+}
+.workspace-options button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--provider) 10%, var(--surface)); color: var(--ink); font-weight: 500;
+}
+.workspace-options button[aria-pressed="true"]::before {
+  border: 1.75px solid var(--provider);
+  background: color-mix(in srgb, var(--provider) 10%, transparent);
+}
+.workspace-options button[aria-pressed="true"]::after {
+  width: 8px; height: 8px; margin: 6px 0 0 4px; border: 0; border-radius: 999px;
+  background: var(--provider); transform: none;
+}
+
+/* Lucide check, minus, infinity and x masks. */
+:root {
+  --agy-check-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20 6 9 17l-5-5'/%3E%3C/svg%3E");
+  --agy-check-mixed: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12h14'/%3E%3C/svg%3E");
+  --agy-infinity-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 16c5 0 7-8 12-8a4 4 0 0 1 0 8c-5 0-7-8-12-8a4 4 0 1 0 0 8'/%3E%3C/svg%3E");
+  --agy-close-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.1' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18 6 6 18'/%3E%3Cpath d='m6 6 12 12'/%3E%3C/svg%3E");
+}
+@media (forced-colors: none) {
+  html:root input[type="checkbox"] {
+    -webkit-appearance: none; appearance: none;
+    box-sizing: border-box; display: inline-grid; place-items: center; flex: 0 0 17px;
+    width: 17px; height: 17px; min-width: 17px; min-height: 17px;
+    padding: 0; margin: 0; vertical-align: -3px;
+    border: 1.25px solid var(--agy-check-border); border-radius: 4.5px;
+    background: var(--agy-check-bg); box-shadow: none; cursor: pointer;
+    transform-origin: center;
+  }
+  html:root input[type="checkbox"]::after {
+    content: none !important; display: none !important; border: 0; transform: none; animation: none;
+  }
+  html:root input[type="checkbox"]::before {
+    content: ""; display: block; width: 14px; height: 14px; margin: 0; padding: 0; border: 0;
+    background-color: var(--on-action);
+    -webkit-mask: var(--agy-check-mark) center / contain no-repeat;
+    mask: var(--agy-check-mark) center / contain no-repeat;
+    opacity: 0; transform: scale(.76); transform-origin: center; pointer-events: none;
+  }
+  html:root input[type="checkbox"]:is(:checked, :indeterminate) {
+    background: var(--action); border-color: var(--action); box-shadow: none;
+  }
+  html:root input[type="checkbox"]:is(:checked, :indeterminate)::before {
+    opacity: 1; transform: scale(1);
+  }
+  html:root input[type="checkbox"]:indeterminate::before {
+    -webkit-mask-image: var(--agy-check-mixed); mask-image: var(--agy-check-mixed);
+  }
+  html:root input[type="checkbox"]:hover:enabled:not(:checked):not(:indeterminate),
+  html:root label:hover > input[type="checkbox"]:enabled:not(:checked):not(:indeterminate) {
+    border-color: var(--agy-check-hover-border); background: var(--agy-check-hover-bg);
+  }
+  html:root input[type="checkbox"]:is(:checked, :indeterminate):hover:enabled {
+    background: color-mix(in srgb, var(--action) 92%, var(--ink));
+    border-color: color-mix(in srgb, var(--action) 92%, var(--ink));
+  }
+  html:root input[type="checkbox"]:disabled {
+    opacity: .45; cursor: default;
+  }
+  #dispatch-tools .tools-check:active { opacity: 1; }
+  @media (prefers-reduced-motion: no-preference) {
+    html:root input[type="checkbox"] {
+      transition: background-color 140ms ease, border-color 140ms ease, transform 140ms cubic-bezier(.22, 1, .36, 1);
+    }
+    html:root input[type="checkbox"]::before {
+      transition: opacity 110ms ease, transform 150ms cubic-bezier(.22, 1, .36, 1);
+    }
+    html:root input[type="checkbox"]:active:enabled {
+      transform: scale(.94); transition-duration: 70ms;
+    }
+  }
+
+  /* Circular radios (modern hollow ring-and-dot via ::before, killing any host ::after leak) */
+  html:root input[type="radio"] {
+    -webkit-appearance: none; appearance: none; box-sizing: border-box; flex: none;
+    display: inline-grid; place-items: center; width: 16px; height: 16px;
+    min-width: 16px; min-height: 16px; margin: 0; padding: 0;
+    border: 1.5px solid var(--agy-check-border); border-radius: 999px;
+    background: transparent; box-shadow: none; cursor: pointer; vertical-align: -3px;
+    transition: background-color 140ms ease, border-color 140ms ease;
+  }
+  html:root #inspection-dialog .iw-option input[type="radio"] {
+    width: 17px; height: 17px; min-width: 17px; min-height: 17px; background: transparent;
+  }
+  html:root input[type="radio"]::after {
+    content: none !important; display: none !important; border: 0; transform: none; animation: none;
+  }
+  html:root input[type="radio"]::before {
+    content: ""; display: block; width: 8px; height: 8px; margin: 0; padding: 0; border: 0;
+    border-radius: 999px; background: var(--provider);
+    opacity: 0; transform: scale(.45); pointer-events: none;
+    transition: opacity 110ms ease, transform 150ms cubic-bezier(.22, 1, .36, 1);
+  }
+  html:root input[type="radio"]:hover:enabled:not(:checked) {
+    border-color: var(--agy-check-hover-border); background: var(--agy-hover);
+  }
+  html:root input[type="radio"]:checked {
+    border: 1.75px solid var(--provider);
+    background: color-mix(in srgb, var(--provider) 10%, transparent);
+  }
+  html:root input[type="radio"]:checked::before {
+    opacity: 1; transform: scale(1);
+  }
+}
+.workspace-warning:has(#workspace-exception), .cli-auto, .tools-check, .workspace-check,
+#approval-content label:has(> input[type="checkbox"]),
+#inspection-dialog .iw-session label:has(> input[type="checkbox"]) {
+  display: flex; align-items: flex-start; gap: 9px; min-width: 0; min-height: 26px;
+  font: 500 13px/1.55 var(--sans); color: var(--ink); cursor: pointer;
+}
+html:root :is(.workspace-warning, .cli-auto, .tools-check, .workspace-check,
+  #approval-content label, #inspection-dialog .iw-session label) > input[type="checkbox"] {
+  margin-block-start: 1.5px;
+}
+@media (forced-colors: active) {
+  html:root input[type="checkbox"],
+  input[type="radio"] {
+    -webkit-appearance: auto; appearance: auto;
+  }
+  html:root input[type="checkbox"]::before,
+  html:root input[type="checkbox"]::after {
+    content: none !important; display: none !important;
+  }
+}
+
+/* Tier 0 — read-only labels. */
+.shell :is(.mt-exec, .mt-status, .live-chip, .step-pill, .round-tag, .question-badge, .file-kind,
+  .steer-badge, .ws-tag, .proj-count), .shell .step-box .step-pill, #menu-workspace-value {
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+  height: 20px; padding: 0 7px; border-radius: 999px;
+  font: 500 11px/1.4 var(--sans); font-variant-numeric: tabular-nums;
+}
+.shell :is(.mt-exec, .mt-status, .step-pill) { gap: 4px; }
+.shell .live-chip { padding: 0 8px; }
+.shell .mt-view-tag { display: none !important; }
+.shell .mt-activity { font-size: 12px; font-weight: 400; color: var(--ink-2); }
+
+/* Tier 1 — compact actions beside status text. */
+#codex-context .ctx-actions button, #multi-task-deck #mt-expand-btn, .agy-history-btn,
+.update-bar button, .goal-tools button, .shell .cli-badge {
+  box-sizing: border-box; height: 23px; min-height: 23px; padding: 0 10px;
+  border-radius: 999px; font: 500 11.5px/1 var(--sans);
+}
+#route-notice [data-retry], #model-manual-toggle {
+  box-sizing: border-box; height: 23px; min-height: 23px; padding: 0 8px;
+  border-radius: 999px; font: 500 11.5px/1 var(--sans);
+}
+#model-manual-toggle:hover:enabled { background: var(--agy-tint); color: var(--accent-text); }
+#ctx-dismiss {
+  background: var(--surface-subtle); border-color: var(--border-soft); color: var(--ink-2);
+}
+#ctx-dismiss:hover:enabled { background: var(--surface-warm); color: var(--ink); }
+#ctx-compact.confirm {
+  background: color-mix(in srgb, var(--action) 16%, var(--surface));
+  border-color: color-mix(in srgb, var(--action) 48%, var(--border));
+  color: var(--accent-text);
+}
+#ctx-compact.confirm:hover:enabled {
+  background: color-mix(in srgb, var(--action) 24%, var(--surface));
+}
+.shell .cli-badge { font-variant-numeric: tabular-nums; }
+#codex-context .ctx-grid, #codex-context .ctx-foot { font-size: 12px; font-variant-numeric: tabular-nums; }
+
+/* Tier 2 — inline actions and composers. */
+#chat-feed .reply-actions button, button.older-events[data-stop-job], .older-events,
+#workspace-location .location-body button, #empty-model-actions button,
+.reopen-choice, .retry-detect, .branch-open, .branch-compose button,
+#branch-dock .branch-tabs button, #branch-dock [data-older], .goal-history-btn,
+.cli-update-row button, #first-choice #choice-effort, #first-choice .choice-footer button,
+#first-choice .language-pill, #first-choice #choice-fast, .language-pill {
+  box-sizing: border-box; height: 27px; min-height: 27px; padding: 0 12px;
+  border-radius: 999px; font: 500 12px/1 var(--sans);
+}
+#chat-feed .reply-actions button { padding: 0 13px; }
+#first-choice #choice-fast { padding: 0 3px; }
+#first-choice #cancel-pending { margin: 0; }
+#first-choice .language-pill {
+  --pill-fill: var(--surface-subtle); --pill-edge: var(--border-soft);
+  color: var(--ink-2);
+}
+#first-choice .language-pill:hover:enabled { background: var(--surface-warm); color: var(--ink); }
+#first-choice .choice-pick:hover:enabled { transform: none; }
+#first-choice #choice-effort { color: var(--accent-text); }
+#first-choice #choice-effort[data-agy-persistent="1"] {
+  background: var(--agy-persist-bg); border-color: var(--agy-persist-border);
+  color: var(--agy-persist-fg);
+}
+#first-choice .choice-pick .pick-name small { font-size: 11.5px; }
+#empty-model-actions button:hover:enabled { color: var(--accent-text); background: var(--agy-tint); }
+.trace-body > .older-events, .round-pair > .branch-open { align-self: center; max-width: 100%; }
+#branch-dock .branch-compose select {
+  height: 27px; min-height: 27px; padding-block: 0; font: 500 12px/1 var(--sans);
+}
+@media (pointer: coarse) {
+  #branch-dock .branch-tabs button { min-height: 34px; }
+}
+
+/* Tier 3 — paired dialog actions keep their intrinsic widths. */
+#defaults-confirm, #model-confirm, #dispatch-tools .primary, #dispatch-tools .dsh-form .primary,
+html #inspection-dialog button.iw-primary, #dispatch-tools #dsh-back, .delete-actions button,
+.release-buttons button, .native-resume footer button[type] {
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+  flex: 0 1 auto; height: 30px; min-height: 30px; min-width: 68px;
+  padding: 0 16px; border-radius: 999px; font: 500 12.5px/1 var(--sans);
+}
+.release-buttons { justify-content: flex-end; }
+.release-buttons .release-install {
+  background: var(--action); border-color: transparent; color: var(--on-action);
+}
+.release-buttons .release-install:hover:enabled { opacity: 1; filter: brightness(.94); }
+.delete-actions [data-delete-confirm] { background: #bc2439; }
+.delete-actions [data-delete-confirm]:hover:enabled { background: #a41f31; }
+.release-buttons button { flex-shrink: 0; max-width: 100%; text-wrap: balance; }
+
+/* 3. Side pane (<=819px): keep the model and effort together and align all three bars. */
+@media (max-width: 819px) {
+  #codex-context summary { padding: 5px 14px; }
+  #codex-context .ctx-details { padding-inline: 14px; }
+  #multi-task-deck .session-owner { display: none !important; }
+  #multi-task-deck .mt-deck-head { flex-wrap: nowrap; gap: 8px; }
+  #multi-task-deck #multi-deck-summary {
+    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  }
+}
+@media (max-width: 640px) {
+  .shell .ag-col { max-width: 94%; }
+}
+
+/* Dialog action feedback. */
+#defaults-confirm:hover:enabled, #model-confirm:hover:enabled,
+#dispatch-tools .primary:hover:enabled, #dispatch-tools .dsh-form .primary:hover:enabled {
+  filter: brightness(.93);
+}
+html[data-theme="dark"] :is(#defaults-confirm, #model-confirm, #dispatch-tools .primary,
+  #dispatch-tools .dsh-form .primary):hover:enabled {
+  filter: brightness(1.07);
+}
+
+/* Numeric metadata and small controls keep their tracking even where the
+   host resets the font shorthand on individual descendants. */
+html .shell :is(.mt-status, .mt-disambig, .mt-exec, .mt-view-tag, .step-pill, .file-kind,
+  .live-chip, .round-tag, .ws-tag, .steer-badge, .question-badge, .speaker-time,
+  .speaker-name, .model-tag, .followup-method, .session-owner, .session-fields, .proj-count,
+  .agy-history-btn, #mt-expand-btn, #multi-deck-summary, .ctx-counts, .ctx-meta,
+  .ctx-actions button, .update-bar button, .cli-badge, #cli-footer, #monitor-version,
+  .quota-source, .quota-window time, #menu-workspace-value, #more-menu small),
+html :is(.agy-ti-k, .agy-ti-path, .picker-badge, .model-note, .workspace-options small,
+  #model-manual-toggle, .native-resume [data-more], .native-resume [data-load]) {
+  letter-spacing: .008em;
+}
+
+/* Non-auto scrollbar properties bypass Blink's custom scrollbar parts. */
+* {
+  scrollbar-width: auto !important;
+  scrollbar-color: auto !important;
+  /* Reset on each scroller so nested lists don't inherit the dialog radius. */
+  --agy-scroll-inset: 6px;
+}
+.branch-compose textarea { --agy-scroll-inset: 8px; }
+.md-code, .step-out, .diff-view, .prompt-full, .table-wrap, .question-reply-item dt,
+#task-info, #multi-deck-list { --agy-scroll-inset: 10px; }
+textarea, [popover], .picker-options, #effort-options, #more-menu, #codex-quota-card,
+#followup-tip { --agy-scroll-inset: 12px; }
+#conversation-menu { --agy-scroll-inset: 14px; }
+dialog, #task-picker .task-options, .reply-compose[data-parent] > textarea { --agy-scroll-inset: 16px; }
+
+/* Keep the 6px gutter used by settings. Only the painted thumb moves inward. */
+::-webkit-scrollbar { width: 6px; height: 6px; }
+/* Blink otherwise reserves invisible button pairs on flex/grid scrollers. */
+::-webkit-scrollbar-button { display: none; }
+::-webkit-scrollbar, ::-webkit-scrollbar:hover, ::-webkit-scrollbar:active,
+::-webkit-scrollbar-track:hover, ::-webkit-scrollbar-track-piece:hover,
+::-webkit-resizer,
+::-webkit-scrollbar-track, ::-webkit-scrollbar-track-piece, ::-webkit-scrollbar-corner {
+  background: transparent !important; border: 0 !important; box-shadow: none !important;
+}
+::-webkit-scrollbar-track {
+  margin-block: var(--agy-scroll-inset);
+  margin-inline: var(--agy-scroll-inset);
+}
+::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--border) 92%, transparent);
+  background-clip: padding-box;
+  border-radius: 999px; border: 0 solid transparent;
+}
+/* Cap Blink's minimum thumb length at half the usable track so it can
+   still move in a short editor or a tightly constrained popup. */
+::-webkit-scrollbar-thumb:vertical {
+  border-inline-end-width: 2px;
+  max-height: calc(50% - var(--agy-scroll-inset));
+}
+::-webkit-scrollbar-thumb:horizontal {
+  border-block-end-width: 2px;
+  max-width: calc(50% - var(--agy-scroll-inset));
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--ink-3) 45%, var(--border));
+}
+
+/* === v4.4: Task Picker Redesign, Unified Chevrons, Status Colors, Header Fold, Context HUD & Codex Controls === */
+
+/* 1. Semantic status colors (Running = Blue, Completed = Brighter Green, Failed = Red) */
+.status-dot.running, .header-run-dot {
+  background: var(--status-run) !important;
+  box-shadow: 0 0 0 2.5px var(--status-run-soft);
+}
+.status-dot.done {
+  background: var(--status-ok) !important;
+  opacity: 1 !important;
+}
+.status-dot.failed { background: var(--status-err) !important; }
+.status-dot.aborted { background: var(--amber) !important; }
+.shell .live-chip {
+  white-space: nowrap; flex: none;
+}
+.shell .live-chip:has(.pulse-dot), .shell .mt-status.st-running, .shell .step-pill.st-run {
+  background: var(--status-run-soft); color: var(--run-text);
+}
+.shell .live-chip .pulse-dot, .shell .mt-status.st-running .mt-dot { background: var(--status-run); }
+.shell .live-chip:not(:has(.pulse-dot)), .shell .mt-status.st-done, .shell .step-pill.st-ok {
+  background: var(--sage-soft); color: var(--sage);
+}
+.shell .mt-status.st-err, .shell .step-pill.st-err { background: var(--crimson-soft); color: var(--crimson); }
+.shell .mt-status.st-abort { background: var(--amber-soft); color: var(--amber); }
+.shell .branch-status[data-state="running"] { color: var(--run-text); }
+.shell .success-tick { color: var(--status-ok); }
+#codex-context[data-tone="normal"] { --usage-color: var(--accent-text); }
+#codex-context[data-tone="normal"] meter { --usage-color: var(--agy-blue); }
+.quota-window[data-tone="normal"] meter { --quota-tone: var(--status-ok); }
+
+/* 2. Task ownership stays on the left. History has its own disclosure. */
+#chat-pane :is(#mt-heading, #single-heading) {
+  cursor: default; pointer-events: none; padding: 0 2px; margin-inline-end: 2px;
+  border: 0 !important; box-shadow: none !important; background: transparent !important;
+  color: var(--ink); font-size: 12px; font-weight: 600;
+}
+:is(#mt-heading, #single-heading)::after { content: none !important; display: none !important; }
+@media (width >= 820px) {
+  #task-picker > .task-options { display: none !important; }
+}
+html #task-picker .task-options {
+  top: 40px; max-width: min(540px, calc(100vw - 24px));
+  padding: 10px; border-radius: var(--agy-scroll-inset);
+}
+@media (width < 820px) {
+  #chat-pane .compact-switcher { padding-inline: 14px; anchor-name: --agy-history; }
+  html #task-picker .task-options {
+    --agy-history-gap: 12px;
+    position: fixed; inset: auto 14px var(--agy-history-gap) auto;
+    width: min(540px, 100% - 28px);
+    /* Even if the panel collapses, allow for the outer horizontal scrollbar,
+       both borders and the bottom gap before reserving vertical padding. */
+    padding-block: clamp(0px, (100dvh - 6px - 2px - var(--agy-history-gap)) / 2, 10px);
+    max-height: min(55dvh, 390px, 100% - var(--agy-history-gap));
+  }
+  /* Context and notices can push History down at any panel height. Keep room
+     for the search controls even when the disclosure reaches the bottom. */
+  @supports (top: anchor(--agy-history top)) and (max-height: calc-size(stretch, size)) {
+    html #task-picker .task-options {
+      top: clamp(0px, round(nearest, anchor(--agy-history top) + 40px, 1px),
+        100% - var(--agy-history-gap) - min(120px, 55dvh));
+      height: max-content; max-height: calc-size(stretch, min(size, 55dvh, 390px));
+    }
+  }
+  #single-owner .session-owner:not([hidden]) { margin-left: 0; }
+  #single-owner .agy-history-btn { margin-left: auto; }
+  .agy-history-btn {
+    display: inline-flex; align-items: center; flex: none; gap: 5px; padding: 0 9px;
+    border: 1px solid var(--border-soft); background: var(--surface-subtle); color: var(--ink-2);
+    white-space: nowrap; cursor: pointer;
+  }
+  .agy-history-btn:hover {
+    background: var(--surface-warm); border-color: var(--border); color: var(--ink);
+  }
+  .agy-history-btn[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--agy-tint) 60%, var(--surface));
+    border-color: color-mix(in srgb, var(--action) 38%, var(--border)); color: var(--accent-text);
+  }
+  .agy-history-btn::after {
+    content: ""; box-sizing: border-box; width: 5px; height: 5px;
+    border: solid currentColor; border-width: 0 1.4px 1.4px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+  .agy-history-btn[aria-expanded="true"]::after { transform: translateY(1px) rotate(225deg); }
+  @media (prefers-reduced-motion: no-preference) {
+    .agy-history-btn::after { transition: transform 160ms ease; }
+  }
+
+  /* Keep the native controls available when applying the CSS without the extension. */
+  .task-options .history-tools:has(> .agy-scope-seg) > #compact-scope,
+  .task-options .history-tools:has(> .agy-scope-seg) > #compact-scope + .picker-options {
+    display: none !important;
+  }
+  .agy-scope-seg {
+    box-sizing: border-box; display: inline-grid; grid-template-columns: 1fr 1fr; gap: 2px; flex: none;
+    height: 30px; padding: 2px; border-radius: 999px;
+    background: var(--surface-subtle); border: 1px solid var(--border-soft);
+  }
+  .agy-scope-seg button {
+    height: 24px; padding: 0 11px; border-radius: 999px; border: 0;
+    font: 500 12px/1 var(--sans); color: var(--ink-2); background: transparent;
+    cursor: pointer; white-space: nowrap;
+  }
+  .agy-scope-seg [aria-selected="false"]:hover { background: var(--surface-warm); color: var(--ink); }
+  .agy-scope-seg [aria-selected="true"] {
+    background: var(--surface); color: var(--accent-text);
+    box-shadow: 0 1px 2px rgb(0 0 0 / .06), inset 0 0 0 1px color-mix(in srgb, var(--action) 24%, var(--border-soft));
+  }
+  html[data-theme="dark"] .agy-scope-seg [aria-selected="true"] {
+    background: color-mix(in srgb, var(--agy-tint) 78%, var(--surface-warm));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--action) 30%, transparent);
+  }
+}
+.task-options .history-tools {
+  gap: 8px; padding: 2px 2px 10px; margin-bottom: 6px;
+  border-bottom: 1px solid var(--border-soft);
+}
+.task-options .history-tools .history-scope.picker-trigger, .task-options .history-tools #picker-search {
+  box-sizing: border-box; min-height: 30px; height: 30px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface-subtle);
+  font: 500 12px/1 var(--sans); color: var(--ink);
+}
+.task-options .history-tools .history-scope.picker-trigger {
+  padding-inline-start: 13px; border-color: var(--border-soft);
+}
+.task-options .history-tools .history-scope.picker-trigger:enabled:hover {
+  background: var(--surface-warm); border-color: var(--border);
+}
+.shell #side-search {
+  min-height: 32px; height: 32px; border-radius: 999px;
+  border: 1px solid var(--border); background: var(--surface); padding: 0 12px 0 32px;
+  font: 400 13px/1.4 var(--sans);
+}
+/* Eliminate jarring double orange outline on search inputs */
+html .shell #side-search:focus-visible, html #picker-search:focus-visible {
+  outline: none !important;
+  border-color: color-mix(in srgb, var(--ag-accent) 58%, var(--border)) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ag-accent) 14%, transparent) !important;
+}
+@media (forced-colors: active) {
+  html .shell #side-search:focus-visible, html #picker-search:focus-visible {
+    outline: 2px solid Highlight !important; box-shadow: none !important;
+  }
+}
+:is(#side-search, #picker-search)::-webkit-search-cancel-button {
+  -webkit-appearance: none; appearance: none;
+  width: 14px; height: 14px; cursor: pointer; opacity: .6;
+  background-color: var(--ink-2);
+  -webkit-mask: var(--agy-close-mark) center / contain no-repeat;
+  mask: var(--agy-close-mark) center / contain no-repeat;
+  transition: opacity 120ms ease;
+}
+:is(#side-search, #picker-search)::-webkit-search-cancel-button:hover { opacity: 1; }
+
+.task-options .task-section + .task-section { margin-top: 6px; }
+.task-options .task-group {
+  min-height: 30px; padding: 5px 8px; gap: 7px; border-radius: 8px;
+  font: 500 12px/1.4 var(--sans); color: var(--ink-2);
+}
+.task-options .task-group .proj-count {
+  min-width: 22px; background: var(--surface-warm); color: var(--ink-2);
+}
+.task-options .history-chat { margin: 4px 0 2px; }
+/* Whole-pixel line boxes keep successive row actions on the pixel grid. */
+.task-options .history-chat-title {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 10px 6px 18px; border-radius: 8px;
+  font: 500 12.5px/18px var(--sans); color: var(--ink-2);
+}
+.task-options .history-chat[open] > .history-chat-title { color: var(--ink); }
+.task-options .conversation-row { margin-top: 4px; }
+#task-options .task-option {
+  position: relative; gap: 11px; padding: 8px 34px 8px 10px; min-height: 52px; border-radius: 10px;
+}
+#task-options .task-option .task-tick { display: none; }
+.task-options .task-title { font: 500 13px/18px var(--sans); color: var(--ink); }
+.task-options .task-copy small {
+  display: flex; align-items: center; gap: 6px; min-width: 0; margin-top: 2px;
+  font: 400 11.5px/16px var(--sans); color: var(--ink-2);
+}
+.task-options .task-copy .session-fields { min-width: 0; }
+.task-options .task-copy .ws-tag { flex: none; }
+
+/* History footer. Scope inline containment to the inner list, never the
+   positioned popup. The deck already contributes 14px on either side. */
+#task-options, #side-list, #deck-pages { container: agy-pager / inline-size; }
+#deck-pages { margin-inline: -14px; }
+.history-pager[data-agy-pager], #deck-pages .history-pager[data-agy-pager] {
+  display: flex; flex: none; align-items: center; align-content: flex-start;
+  justify-content: flex-start; flex-wrap: wrap; gap: 6px;
+  font: 400 11.5px/16px var(--sans); font-variant-numeric: tabular-nums;
+  color: var(--ink-2);
+}
+:is(#task-options, #side-list) .history-pager {
+  position: relative; margin-top: 6px; border-top: 0; padding: 8px 6px 4px;
+}
+:is(#task-options, #side-list) .history-pager::before {
+  content: ""; position: absolute; inset: 0 0 auto; height: 1px;
+  background: var(--border-soft); pointer-events: none;
+}
+#side-list .history-pager::before { right: -7px; }
+/* Overflow clips the rule at the scrollport. Paint its last 6px over the
+   stable gutter from the sidebar, following the sticky footer as it wraps. */
+@supports (top: anchor(top)) {
+  #side-list .history-pager { anchor-name: --agy-side-footer; }
+  .sidebar:has(#side-list .history-pager)::after {
+    content: ""; position: absolute; position-anchor: --agy-side-footer;
+    top: anchor(top); right: 0; width: 6px; height: 1px;
+    background: var(--border-soft); pointer-events: none;
+  }
+}
+#deck-pages .history-pager { padding: 6px 20px 2px; }
+.agy-pager-total {
+  white-space: nowrap; color: var(--ink-3); font-size: 11.5px; font-weight: 450;
+}
+.agy-pager-jumps {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 4px;
+  flex: 1 1 min-content; max-width: 100%;
+}
+@container agy-pager (width < 285px) {
+  .agy-pager-detail { display: none; }
+}
+@container agy-pager (width < 455px) {
+  .agy-pager-jumps:has(> :nth-child(2)) .agy-pager-detail { display: none; }
+}
+@container agy-pager (width < 660px) {
+  .agy-pager-jumps:has(> :nth-child(3)) .agy-pager-detail { display: none; }
+}
+.agy-pager-nav {
+  display: inline-flex; align-items: center; gap: 3px; flex: none; margin-inline-start: auto;
+  height: auto; padding: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none;
+}
+.history-pager svg { display: block; flex: none; pointer-events: none; }
+.agy-pager-index {
+  display: inline-flex; align-items: center; justify-content: center; gap: 3px;
+  min-width: 32px; padding: 0 4px; white-space: nowrap; user-select: none;
+  font: 500 11.5px/1 var(--sans); font-variant-numeric: tabular-nums;
+}
+.agy-pager-index strong { color: var(--ink); font-weight: 600; text-align: center; }
+.agy-pager-sep { color: var(--ink-3); opacity: .58; font-weight: 400; }
+.agy-pager-count { color: var(--ink-2); font-weight: 450; }
+#deck-pages .agy-pager-nav { align-self: flex-start; }
+
+/* Keep the same key surface and keyboard ring on all three readers. */
+.dsh-reader .dsh-reader-pages, #inspection-dialog .iw-pages {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 6px 0;
+}
+:is(.agy-pager-nav .agy-pager-step, .agy-pager-jumps .history-more,
+    #inspection-dialog .iw-pages button, .dsh-reader .dsh-reader-pages button.older-events[data-native-seq]) {
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
+  flex: none; gap: 4px; height: 24px; min-height: 24px; min-width: 0; max-width: 100%;
+  margin: 0; padding: 0 9px; border-radius: 999px; white-space: nowrap;
+  font: 500 11.5px/1 var(--sans); font-variant-numeric: tabular-nums;
+  background: color-mix(in srgb, var(--ink) 5%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, .06), inset 0 1px 0 rgba(255, 255, 255, .04);
+  color: var(--ink-2); cursor: pointer;
+  &.history-more:not(.agy-pager-step) { padding: 0 8px; font-size: 11px; }
+  &[data-action="retry"] { color: var(--crimson); }
+  &:hover:enabled {
+    background: color-mix(in srgb, var(--agy-tint) 58%, var(--surface));
+    border-color: color-mix(in srgb, var(--action) 42%, var(--border)); color: var(--accent-text);
+  }
+  &:active:enabled { background: var(--agy-pressed); }
+  &:focus-visible { outline: 1.5px solid var(--action) !important; outline-offset: 1.5px; }
+  &:is(.is-disabled, :disabled) {
+    background: transparent; border-color: color-mix(in srgb, var(--border-soft) 50%, transparent);
+    box-shadow: none; color: var(--ink-3); opacity: .34; cursor: default;
+  }
+}
+
+/* A short final page must not move the click targets or reclaim the gutter.
+   Single-page counts stay in the normal flow below their last row. */
+#task-picker .task-options:has(.agy-pager-nav), #side-list:has(.agy-pager-nav) {
+  scrollbar-gutter: stable; scroll-padding-block-end: 52px;
+}
+#task-picker .task-options:has(.agy-pager-nav) {
+  display: flex; flex-direction: column; height: 55dvh;
+}
+#task-picker .task-options:has(.agy-pager-nav) .history-tools { flex: none; }
+#task-options:has(.agy-pager-nav) { display: flex; flex-direction: column; flex: 1 0 auto; }
+:is(#side-list, #task-options) > :has(+ .history-pager .agy-pager-nav) { margin-block-end: auto; }
+:is(#side-list, #task-options) .history-pager:has(.agy-pager-nav) {
+  position: sticky; z-index: 3; bottom: 0; background: var(--surface);
+}
+#side-list .history-pager:has(.agy-pager-nav) {
+  --agy-pager-edge: 14px; background: var(--surface-subtle);
+}
+:is(#side-list, #task-options) .history-pager:has(.agy-pager-nav)::after {
+  content: ""; position: absolute; inset: 100% 0 auto; height: var(--agy-pager-edge, 10px);
+  background: inherit; pointer-events: none;
+}
+
+/* Unified circular icon system */
+.task-avatar {
+  width: 28px; height: 28px; border-radius: 999px;
+  background: var(--surface-subtle); border: 1px solid var(--border-soft);
+  color: var(--ink); flex: none;
+}
+.task-option[aria-current="true"] .task-avatar {
+  background: var(--surface); border-color: var(--border);
+}
+.task-picker .mini-icon { width: 15px; height: 15px; }
+.shell .header-controls #more-btn {
+  display: inline-flex; align-items: center; justify-content: center; padding: 0;
+  font-size: 0; line-height: 0;
+}
+/* Lucide settings. The mask inherits the button's current color. */
+.shell .header-controls #more-btn::before {
+  content: ""; display: block;
+  width: var(--agy-tool-icon, 14px); height: var(--agy-tool-icon, 14px);
+  background-color: currentColor;
+  --agy-gear: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.75' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z'/%3E%3Ccircle cx='12' cy='12' r='3'/%3E%3C/svg%3E");
+  -webkit-mask: var(--agy-gear) center / contain no-repeat;
+  mask: var(--agy-gear) center / contain no-repeat;
+}
+.shell .chat-header .header-controls #more-btn[aria-expanded="true"] {
+  background: var(--agy-tint); color: var(--accent-text);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .shell .header-controls #more-btn[aria-expanded="true"]::before { transform: rotate(30deg); }
+}
+.shell .medal, .shell .avatar-cx, .shell .avatar-ag, .pick-medal {
+  border-radius: 999px;
+}
+.shell .avatar-cx, .shell .avatar-ag {
+  border: 1px solid var(--border-soft);
+}
+
+/* 3. Global disclosure chevrons (kill all native filled triangles) + prevent text select */
+details > summary { user-select: none; -webkit-user-select: none; }
+:is(.history-chat-title, #tools-details > summary,
+  #dsh-review > summary, #dispatch-tools details > summary,
+  #inspection-dialog details:not(.iw-disclosure, .iw-help) > summary) {
+  list-style: none; cursor: pointer;
+}
+:is(.history-chat-title, #tools-details > summary,
+  #dsh-review > summary, #dispatch-tools details > summary,
+  #inspection-dialog details:not(.iw-disclosure, .iw-help) > summary)::-webkit-details-marker {
+  display: none;
+}
+:is(.task-options .history-chat-title, #tools-details > summary,
+  #dsh-review > summary, #dispatch-tools details > summary,
+  #inspection-dialog details:not(.iw-disclosure, .iw-help) > summary) {
+  display: flex; align-items: center; gap: 8px;
+}
+:is(.task-options .history-chat-title, #tools-details > summary,
+  #dsh-review > summary, #dispatch-tools details > summary,
+  #inspection-dialog details:not(.iw-disclosure, .iw-help) > summary)::before {
+  content: ""; flex: none; box-sizing: border-box;
+  width: 6px; height: 6px; margin: 0 2px;
+  border: solid var(--ink-2); border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+details[open] > :is(.task-options .history-chat-title, #tools-details > summary,
+  #dsh-review > summary, #dispatch-tools details > summary,
+  #inspection-dialog details:not(.iw-disclosure, .iw-help) > summary)::before {
+  transform: translateY(-1px) rotate(45deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  :is(.task-options .history-chat-title, #tools-details > summary,
+    #dsh-review > summary, #dispatch-tools details > summary,
+    #inspection-dialog details:not(.iw-disclosure, .iw-help) > summary)::before {
+    transition: transform 160ms ease;
+  }
+}
+
+/* Polish #workspace-dialog ("当前对话的工作区") instant-apply hierarchy & hide DSH external-worktree section by default */
+#workspace-note::before {
+  content: "点击即生效 · "; color: var(--accent-text); font-weight: 500;
+}
+html[lang^="en"] #workspace-note::before {
+  content: "Applies immediately · ";
+}
+#workspace-dialog .workspace-options button[aria-pressed="true"] {
+  grid-template-columns: 16px minmax(0, 1fr) auto;
+}
+#workspace-dialog .workspace-options button[aria-pressed="true"] > span { display: contents; }
+#workspace-dialog .workspace-options button[aria-pressed="true"] > span::after {
+  grid-column: 3; grid-row: 1 / 3; align-self: center;
+  content: "当前生效"; display: inline-flex; align-items: center;
+  height: 20px; white-space: nowrap; padding: 0 8px; border-radius: 999px;
+  background: color-mix(in srgb, var(--action) 12%, var(--surface));
+  color: var(--accent-text); font: 500 11px/1 var(--sans); letter-spacing: .008em;
+}
+html[lang^="en"] #workspace-dialog .workspace-options button[aria-pressed="true"] > span::after {
+  content: "Active";
+}
+html #workspace-location:not([data-agy-external="1"]) {
+  display: none !important;
+}
+html #workspace-dialog:not(:has(#workspace-location[data-agy-external="1"]:not([hidden]))) .workspace-options {
+  margin-bottom: 2px;
+}
+/* Keep the external worktree switch available until the user switches back. */
+#workspace-location { margin-top: 10px; }
+#workspace-location > summary { padding: 10px 4px; min-height: 40px; border-radius: 8px; }
+#workspace-location > summary small {
+  padding: 2px 9px; border-radius: 999px; font-size: 11.5px; font-weight: 500;
+}
+#workspace-location .location-body {
+  padding: 4px 2px 2px; gap: 10px;
+}
+#workspace-location .location-body button {
+  justify-self: start; margin-top: 2px;
+  background: var(--surface-subtle); color: var(--ink);
+  border: 1px solid var(--border);
+  transition: background-color 120ms ease, border-color 120ms ease;
+}
+#workspace-location .location-body button:hover:enabled {
+  background: var(--surface-warm); border-color: color-mix(in srgb, var(--provider) 45%, var(--border));
+}
+
+/* 4. Fold low-frequency header buttons into #more-menu across all widths */
+.shell .header-controls :is(#dispatch-followup, #check-update-btn, #defaults-btn, #language-btn, #theme-btn, #refresh-btn) {
+  display: none !important;
+}
+.shell .header-controls #more-wrap { display: flex !important; }
+#more-menu #menu-check-update { color: var(--ink); font-weight: 500; }
+#more-menu button[data-target="language-btn"] { display: none !important; }
+/* The host now groups commands and hides their parents in the wide layout. */
+#more-menu .more-pair:has(#menu-theme) { display: contents; }
+#more-menu .more-pair:has(#menu-theme)::before { content: none; }
+@media (min-width: 781px) {
+  #chat-pane #more-menu .more-settings:has([data-target="defaults-btn"]:not([hidden])),
+  #chat-pane #more-menu .more-quick,
+  #chat-pane #more-menu .more-maintenance:has(button:not([hidden])) { display: block; }
+  #chat-pane #more-menu button:is([data-target="defaults-btn"], #menu-check-update,
+    [data-target="theme-btn"], [data-target="refresh-btn"]):not([hidden]) { display: flex; }
+}
+
+/* Appearance uses the same field picker, arrow and selected mark as Defaults. */
+#agy-appearance-dialog {
+  width: min(368px, 100vw - 24px); padding: 18px 20px 22px;
+  & .choice-head { margin-bottom: 16px; }
+  & h2 { margin: 0; line-height: 24px; }
+  & .icon-btn {
+    --agy-icon-size: 28px;
+    display: grid; place-items: center; border: 0; color: var(--ink-2); background: transparent;
+  }
+  & .icon-btn:hover { background: var(--surface-warm); color: var(--ink); }
+  & .icon-btn:active { background: var(--agy-pressed); }
+  & .icon-btn:focus-visible { outline: 2px solid var(--agy-focus); }
+  & .agy-appearance-row {
+    display: grid; grid-template-columns: minmax(0, 1fr) 172px; align-items: center; gap: 12px;
+    font: 500 13px/1.5 var(--sans); color: var(--ink);
+  }
+  & .agy-appearance-row + .agy-appearance-row { margin-top: 12px; }
+  & .picker-trigger[aria-busy="true"] { cursor: progress; opacity: .65; }
+  & #agy-appearance-error { margin: 12px 0 0; color: var(--crimson); }
+}
+@media (width < 360px) {
+  #agy-appearance-dialog { padding: 14px 16px 18px; }
+}
+@media (width < 310px) {
+  #agy-appearance-dialog .agy-appearance-row { grid-template-columns: minmax(0, 1fr); gap: 5px; }
+}
+
+/* 5. Effort menu: separate automatic selection from the available levels. */
+#effort-options:not([hidden]) {
+  display: flex; flex-direction: column; gap: 2px; padding: 6px; border-radius: 12px;
+  /* Respect the width used by the host to clamp the menu to the viewport. */
+  min-width: 152px;
+  max-height: min(316px, calc(100dvh - 24px)); overflow-y: auto; overscroll-behavior: contain;
+}
+/* Lift the inline 270px cap while keeping 8px clear above or below the anchored menu. */
+@supports (height: calc-size(stretch, size - 8px)) {
+  #effort-options:not([hidden])[style*="max-height"] {
+    height: calc-size(stretch, size - 8px);
+    max-height: calc-size(max-content, min(size, 316px, 100dvh - 24px)) !important;
+  }
+}
+#effort-options button {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  width: 100%; min-height: 32px; padding: 6px 10px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--ink); font: 500 12.5px/1.4 var(--sans); text-align: start;
+}
+#effort-options button:disabled { background: transparent; }
+#effort-options button:hover:enabled { background: var(--surface-warm); color: var(--ink); }
+#effort-options button[data-effort=""]:has(~ button:not([hidden])) {
+  position: relative; margin-bottom: 7px;
+}
+#effort-options button[data-effort=""]:has(~ button:not([hidden]))::before {
+  content: ""; position: absolute; inset: auto 8px -4px; height: 1px;
+  background: var(--border-soft); pointer-events: none;
+}
+#effort-options button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--agy-tint) 72%, var(--surface));
+  color: var(--accent-text); font-weight: 500; box-shadow: none;
+}
+#effort-options button[aria-pressed="true"]::after {
+  content: ""; display: block; width: 13px; height: 13px; flex: none; margin-inline-start: auto;
+  background-color: currentColor;
+  -webkit-mask: var(--agy-check-mark) center / contain no-repeat;
+  mask: var(--agy-check-mark) center / contain no-repeat;
+}
+#effort-options button[data-effort="persistent"] {
+  position: relative; justify-content: flex-start; gap: 7px;
+  color: var(--agy-persist-fg);
+}
+#effort-options button:not([hidden]) ~ button[data-effort="persistent"]:not([hidden]) {
+  margin-top: 7px;
+}
+#effort-options button:not([hidden]) ~ button[data-effort="persistent"]:not([hidden])::before {
+  content: ""; position: absolute; inset: -5px 8px auto; height: 1px;
+  background: var(--border-soft); pointer-events: none;
+}
+#effort-options button[data-effort="persistent"] .agy-inf-icon {
+  display: block; width: 15px; height: 15px; flex: none;
+  background-color: var(--agy-persist-icon);
+  -webkit-mask: var(--agy-infinity-mark) center / contain no-repeat;
+  mask: var(--agy-infinity-mark) center / contain no-repeat;
+}
+#effort-options button[data-effort="persistent"]:hover:enabled {
+  background: var(--agy-persist-bg); color: var(--agy-persist-fg);
+}
+#effort-options button[data-effort="persistent"][aria-pressed="true"] {
+  background: var(--agy-persist-bg); color: var(--agy-persist-fg);
+  box-shadow: inset 0 0 0 1px var(--agy-persist-border);
+}
+#effort-options button[data-effort="persistent"][aria-pressed="true"]:hover:enabled {
+  background: var(--agy-persist-hover);
+}
+
+/* 6. Destructive Stop-Task confirmation button (capsule + crimson hover) */
+button.older-events[data-stop-job] {
+  margin: 8px 0 4px;
+  border: 1px solid color-mix(in srgb, var(--status-err) 38%, var(--border));
+  background: color-mix(in srgb, var(--status-err-soft) 55%, var(--surface));
+  color: var(--crimson);
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, transform 80ms ease;
+}
+button.older-events[data-stop-job]:hover:enabled {
+  background: var(--status-err-soft);
+  border-color: color-mix(in srgb, var(--status-err) 68%, var(--border));
+  color: var(--crimson);
+}
+
+/* 7. #codex-context balanced 2-row HUD layout */
+#codex-context summary { gap: 10px; }
+#codex-context meter { max-width: none; }
+#codex-context summary:has(> meter[hidden]):has(> .ctx-hint:empty)::after { margin-left: auto; }
+#codex-context .agy-ctx-item { display: inline-flex; align-items: baseline; gap: 5px; }
+#codex-context .agy-ctx-k { color: var(--ink-2); font-weight: 400; }
+#codex-context .agy-ctx-v { color: var(--ink); font-weight: 500; font-variant-numeric: tabular-nums; }
+@media (min-width: 820px) {
+  #codex-context summary { padding: 5px 20px; }
+  #codex-context .ctx-details { padding: 2px 20px 10px; }
+  #codex-context .ctx-counts { gap: 4px 16px; align-items: center; }
+  #codex-context .ctx-meta { color: var(--ink-3); font-size: 11.5px; }
+}
+/* The confirmation copy shares the timestamp's slot. Neither the action
+   baseline nor the feed below it moves when the second button appears. */
+#codex-context .ctx-details:has(#ctx-compact:not([hidden])) {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto minmax(23px, auto);
+  align-items: center; gap: 4px 12px;
+}
+#codex-context .ctx-counts { grid-area: 1 / 1 / 2 / -1; }
+#codex-context .ctx-info { grid-area: 2 / 1; }
+#codex-context .ctx-actions { grid-area: 2 / 2; align-items: center; justify-content: flex-end; }
+#codex-context .ctx-info:empty + .ctx-actions { grid-column: 1 / -1; }
+#codex-context .ctx-info:not(:empty) + .ctx-actions .ctx-meta { display: none; }
+#codex-context .ctx-meta { flex: 1; }
+#codex-context #ctx-compact { min-width: 70px; }
+#codex-context #ctx-compact:lang(en) { min-width: 130px; }
+#codex-context { container: agy-context / inline-size; }
+@container agy-context (width < 748px) {
+  #codex-context:lang(en) .ctx-details:has(#ctx-compact:not([hidden])) {
+    grid-template-rows: auto minmax(3em, auto);
+  }
+}
+
+/* 8. .live-whisper rendered inline Markdown */
+.shell .live-whisper .inline-code {
+  border: 0; border-radius: 5px; padding: 1px 5px;
+  background: var(--inline-code-bg); color: var(--inline-code-fg);
+  font: 500 12px/1.6 var(--mono);
+}
+.shell .live-whisper strong { font-weight: 600; color: var(--ink); }
+.shell .live-whisper a { color: var(--ag-accent); text-underline-offset: 2px; }
+
+/* 9. #conversation-menu & #task-info inspector card redesign */
+html[data-theme] #conversation-menu {
+  box-sizing: border-box; padding: 6px; border-radius: 14px;
+  width: min(224px, calc(100vw - 16px)); min-width: 0;
+  max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain;
+}
+html[data-theme] #conversation-menu:has(#task-info:not([hidden])) {
+  width: min(344px, calc(100vw - 16px));
+}
+#conversation-menu > button {
+  position: relative; display: flex; align-items: center; width: 100%;
+  min-height: 34px; padding: 6px 10px; gap: 9px; border-radius: 8px;
+  font: 500 13px/18px var(--sans); color: var(--ink);
+}
+#conversation-menu > button > svg { width: 16px; height: 16px; flex: 0 0 16px; }
+#conversation-menu > [role="separator"] {
+  flex: 0 0 1px; margin: 3px 10px; background: var(--border-soft);
+}
+#conversation-menu #menu-task-info::before {
+  content: ""; box-sizing: border-box; width: 6px; height: 6px; flex: 0 0 6px;
+  margin-inline: 4px 6px; border: solid var(--ink-2); border-width: 0 1.5px 1.5px 0;
+  transform: rotate(-45deg);
+}
+@media (prefers-reduced-motion: no-preference) {
+  #conversation-menu #menu-task-info::before { transition: transform 200ms cubic-bezier(.22, 1, .36, 1); }
+}
+#conversation-menu #menu-task-info[aria-expanded="true"]::before { transform: translateY(-1px) rotate(45deg); }
+#conversation-menu #menu-task-info[aria-expanded="true"] { background: var(--surface-subtle); color: var(--ink); }
+#conversation-menu #task-info {
+  box-sizing: border-box; width: auto; min-width: 0; max-width: none;
+  align-self: stretch; flex-shrink: 0; max-height: min(44dvh, 300px);
+  margin: 2px 2px 4px; padding: 9px 11px;
+  border: 1px solid var(--border-soft); border-radius: 10px; background: var(--surface-subtle);
+  color: var(--ink-2); font: 400 12px/1.45 var(--sans); font-variant-numeric: tabular-nums;
+  white-space: pre-wrap; overflow-wrap: anywhere; overflow-y: auto; overflow-x: hidden;
+  overscroll-behavior: contain; user-select: text; -webkit-user-select: text;
+}
+#conversation-menu .agy-ti-list { display: flex; flex-direction: column; gap: 0; white-space: normal; }
+#conversation-menu .agy-ti-row {
+  display: grid; grid-template-columns: 76px minmax(0, 1fr); column-gap: 10px;
+  align-items: baseline; padding: 6px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--border-soft) 72%, transparent);
+}
+#conversation-menu:lang(en) .agy-ti-row { grid-template-columns: 106px minmax(0, 1fr); }
+#conversation-menu .agy-ti-row:first-child { padding-top: 0; }
+#conversation-menu .agy-ti-row:last-child { padding-bottom: 0; border-bottom: 0; }
+#conversation-menu .agy-ti-k {
+  font: 400 11.5px/1.4 var(--sans); color: var(--ink-3);
+  white-space: normal; overflow-wrap: anywhere;
+}
+#conversation-menu .agy-ti-v {
+  font: 500 12px/1.45 var(--sans); color: var(--ink); min-width: 0; overflow-wrap: anywhere;
+}
+#conversation-menu .agy-ti-v.agy-ti-path { font: 400 12px/1.45 var(--sans); color: var(--ink-2); }
+@media (max-width: 360px) {
+  html #conversation-menu .agy-ti-list .agy-ti-row { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+}
+#conversation-menu > [data-menu-stop] { margin-top: 9px; }
+#conversation-menu > #task-info:not([hidden]) + [data-menu-stop] { margin-top: 5px; }
+/* Keep the final line breaks while the card reveals its contents. An inset
+   stroke can shrink to zero, unlike a border. Cancel the extra flex gap at 0. */
+#conversation-menu[data-agy-ti-motion] #task-info {
+  overflow: hidden; height: var(--agy-ti-height);
+  margin-block: calc(4px * var(--agy-ti-p) - 2px) calc(4px * var(--agy-ti-p));
+  padding: calc(10px * var(--agy-ti-p)) 12px;
+  border: 0; box-shadow: inset 0 0 0 1px var(--border-soft);
+  opacity: calc(var(--agy-ti-p) * var(--agy-ti-p));
+}
+#conversation-menu[data-agy-ti-motion] .agy-ti-list { width: var(--agy-ti-list-width); }
+#conversation-menu[data-agy-ti-motion] > #task-info + [data-menu-stop] {
+  margin-top: calc(9px - 4px * var(--agy-ti-p));
+}
+#conversation-menu > [data-menu-stop]::before {
+  content: ""; position: absolute; inset: -6px 10px auto; height: 1px;
+  background: var(--border-soft); pointer-events: none;
+}
+#conversation-menu > :is([data-menu-stop], [data-menu-delete]) { color: var(--crimson); }
+#conversation-menu > :is([data-menu-stop], [data-menu-delete]) > svg { color: currentColor; }
+#conversation-menu > :is([data-menu-stop], [data-menu-delete]):hover:enabled {
+  background: var(--status-err-soft); color: var(--crimson);
+}
+
+/* 10. Keep DSH controls out of the Codex interface. */
+:root { --agy-codex-only: 1; }
+html :is(
+  #defaults-tab-dsh, #defaults-page-dsh,
+  #defaults-dialog section[aria-labelledby="defaults-exec-label"],
+  #inspection-dialog, #mixed-route, #choice-dsh, #route-dsh-icon,
+  [data-route-pick="dsh"], [data-executor="dsh"], [data-engine="dsh"],
+  .native-origin > .pv-field:has(select[data-engine]),
+  .dsh-native, .mini-dsh, .receipt-policy,
+  #dsh-version, #dsh-upgrade, #dsh-tabs,
+  #route-options,
+  #route-control .route-label,
+  [data-route="dsh"] #model-settings-btn,
+  #more-menu [data-target="inspection-entry"],
+  #route-receipt,
+  #followup-tip #inspection-shortcut,
+  #more-menu #inspection-entry,
+  #conversation-menu #menu-watch-task,
+  #defaults-dialog [data-default-exec="dsh"],
+  #defaults-receipts,
+  [data-dsh-options],
+  #defaults-dialog [data-open-global-model="dsh"],
+  #empty-model-actions [data-empty-model="dsh"],
+  #first-choice [data-pick="dsh"],
+  #choice-dsh-settings,
+  #pending-receipt,
+  #pending-receipt-hint,
+  #dsh-subagent-section,
+  .receipt-choice,
+  .native-resume select[data-engine],
+  .native-origin > label:has(> select[data-engine]),
+  .native-origin:not(:has(.recipient-choice))
+) {
+  display: none !important;
+}
+html #first-choice .choice-actions { grid-template-columns: minmax(0, 1fr); }
+html .native-resume.pv .native-origin:has(.recipient-choice) {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* Prevent double ring on picker triggers when focused */
+html .picker-trigger:focus-visible {
+  outline: none !important;
+  border-color: color-mix(in srgb, var(--ag-accent) 58%, var(--border)) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ag-accent) 14%, transparent) !important;
+}
+/* Crisp breathing gap between adjacent selected/hovered menu items (flex: 0 0 auto preserves full scrollHeight) */
+.picker-options:not([hidden]) {
+  display: flex; flex-direction: column; gap: 3px; padding: 6px; overflow-y: auto;
+}
+.picker-options > [role="option"],
+#more-menu > button,
+#conversation-menu > button,
+#effort-options > button {
+  flex: 0 0 auto;
+}
+.field-picker + .picker-options [role="option"] {
+  padding: 7px 30px 7px 10px; white-space: nowrap; overflow-wrap: normal;
+  overflow: hidden; text-overflow: ellipsis;
+}
+.field-picker + .picker-options [role="option"] > small {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  white-space: normal; overflow-wrap: anywhere; overflow: hidden;
+}
+html .picker-options [role="option"]:focus-visible,
+html :is(#more-menu, #conversation-menu, #effort-options, .picker-options) button:focus-visible {
+  outline: 1px solid var(--agy-focus) !important;
+  outline-offset: -1px;
+}
+.picker-options [role="option"][aria-selected="true"] {
+  background: color-mix(in srgb, var(--agy-tint) 72%, var(--surface));
+  color: var(--accent-text); font-weight: 500;
+}
+.picker-options [aria-selected="true"]::after {
+  content: ""; position: absolute; right: 10px; top: 50%; transform: translateY(-50%);
+  width: 13px; height: 13px; background-color: currentColor;
+  -webkit-mask: var(--agy-check-mark) center / contain no-repeat;
+  mask: var(--agy-check-mark) center / contain no-repeat;
+}
+#more-menu:not([hidden]) {
+  display: flex; flex-direction: column; gap: 2px;
+}
+#conversation-menu:not([hidden]) {
+  display: flex; flex-direction: column; gap: 2px;
+}
+html #defaults-dialog .defaults-seg:has(> [data-default-exec="dsh"]) {
+  grid-template-columns: 1fr 1fr;
+}
+html #conversation-menu:has([data-copy-session][hidden]):has([data-export-session][hidden]) > [role="separator"] {
+  display: none !important;
+}
+/* 11. Fix #inspection-dialog drawer bottom clipping */
+html dialog#inspection-dialog {
+  height: 100%; max-height: 100%;
+}
+html dialog#inspection-dialog #iw-foot {
+  flex: 0 0 auto; overflow: visible;
+  padding: 12px 20px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+/* Keep the meter visible while its height and opacity settle together. */
+#codex-context[hidden][data-agy-hold="1"] { display: block !important; }
+#codex-context[data-agy-context-motion] {
+  height: var(--agy-context-h); min-height: 0; overflow: clip; border-bottom-width: 0;
+  opacity: var(--agy-context-opacity); pointer-events: none;
+}
+#codex-context[hidden][data-agy-context-motion] { display: block !important; }
+#branch-dock[hidden][data-agy-hold="1"] { display: block !important; visibility: hidden; }
+/* 12. Route and update notices share one top-center presentation. */
+#chat-pane { position: relative; }
+#chat-pane > :is(#route-notice, #release-toast) {
+  position: absolute; left: 50%; right: auto; top: 10px; z-index: 25;
+  transform: translateX(-50%) translateY(0);
+  align-items: center; gap: 7px;
+  width: max-content; max-width: min(380px, calc(100% - 32px));
+  padding: 6px 14px; border-radius: 999px;
+  --agy-notice-surface: var(--surface);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--agy-notice-surface) var(--agy-material-weight), transparent);
+  backdrop-filter: var(--agy-material-filter); overflow-wrap: anywhere;
+  color: var(--ink); font: 500 12px/1.4 var(--sans);
+  box-shadow: var(--shadow-popup);
+  opacity: 1;
+  transition: opacity 200ms ease, transform 200ms cubic-bezier(.22, 1, .36, 1);
+  pointer-events: auto;
+}
+#chat-pane > #release-toast { pointer-events: none; }
+#chat-pane > #release-toast:empty:not([data-agy-hold="1"]) { display: none !important; }
+#chat-pane > #release-toast:is(:not(:empty), [data-agy-hold="1"]),
+#chat-pane > #route-notice:is(:not([hidden]), [data-agy-hold="1"]) { display: inline-flex !important; }
+#chat-pane > #route-notice { anchor-name: --agy-route-notice; }
+#chat-pane:has(> #route-notice:is(:not([hidden]), [data-agy-hold="1"])) > #release-toast {
+  top: 54px;
+  top: calc(anchor(--agy-route-notice bottom, 4px) + 6px);
+}
+#chat-pane > :is(#route-notice, #release-toast):is([data-agy-state="saving"], [data-agy-state="done"]) {
+  min-width: min(108px, 100% - 32px); justify-content: center;
+}
+#chat-pane > #route-notice[data-agy-hold="1"] #route-message { display: none; }
+#chat-pane > :is(#route-notice, #release-toast)[data-agy-hold="1"][data-agy-label]::after {
+  content: attr(data-agy-label);
+}
+#chat-pane > #route-notice:not([data-agy-hold="1"]):has(#route-message:empty):not(:has([data-retry]:not([hidden]))) {
+  display: none !important;
+}
+#chat-pane > :is(#route-notice, #release-toast)[data-agy-fade="1"] {
+  opacity: 0; transform: translateX(-50%) translateY(-4px); pointer-events: none;
+}
+#chat-pane > :is(#route-notice, #release-toast)[data-agy-state="saving"] {
+  --agy-notice-surface: color-mix(in srgb, var(--status-run) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--status-run) 42%, var(--border));
+  color: var(--run-text);
+  pointer-events: none;
+}
+#chat-pane > :is(#route-notice, #release-toast)[data-agy-state="saving"]::before {
+  content: ""; width: 7px; height: 7px; border-radius: 999px; flex: none;
+  background: var(--status-run); box-shadow: 0 0 0 2.5px var(--status-run-soft);
+  animation: pulse 1.2s ease-in-out infinite;
+}
+#chat-pane > :is(#route-notice, #release-toast)[data-agy-state="done"] {
+  --agy-notice-surface: color-mix(in srgb, var(--status-ok) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--status-ok) 42%, var(--border));
+  color: var(--sage);
+  pointer-events: none;
+}
+#chat-pane > :is(#route-notice, #release-toast)[data-agy-state="done"]::before {
+  content: ""; width: 13px; height: 13px; flex: none;
+  background-color: var(--status-ok);
+  -webkit-mask: var(--agy-check-mark) center / contain no-repeat;
+  mask: var(--agy-check-mark) center / contain no-repeat;
+}
+#chat-pane > :is(#route-notice, #release-toast)[data-agy-state="error"] {
+  --agy-notice-surface: color-mix(in srgb, var(--status-err) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--status-err) 45%, var(--border));
+  color: var(--crimson);
+}
+#chat-pane > :is(#route-notice, #release-toast)[data-agy-state="error"]::before {
+  content: ""; width: 7px; height: 7px; border-radius: 999px; flex: none;
+  background: var(--status-err);
+}
+
+@media (width < 520px) {
+  .shell { height: 100%; }
+
+  #chat-pane .chat-scroll { --feed-top: 18px; padding: 0 16px 36px; }
+  #chat-feed .trace-body > .step > .step-box > summary {
+    display: flex; flex-wrap: nowrap; gap: 7px; padding: 6px 10px;
+  }
+  #chat-feed .step-box[open] .cmd-preview { flex: 1; }
+  #chat-feed .step-box .file-name { line-height: inherit; }
+  #chat-feed .step-box[open] .file-name:not([data-move]) { white-space: nowrap; }
+  #task-picker .task-copy small .same-second .model { display: inline; }
+
+  html body dialog:not(#inspection-dialog) { max-width: calc(100vw - 20px); }
+  #chat-pane #more-menu {
+    position: fixed; top: 43px; right: 12px; max-width: calc(100vw - 24px);
+  }
+  /* Let the search field use a full row if the localized prompt would be clipped. */
+  .task-options .history-tools:has(> .agy-scope-seg) { flex-wrap: wrap; }
+  .agy-scope-seg ~ #picker-search { flex-basis: 13em; }
+  .agy-scope-seg ~ #picker-search:lang(en) { flex-basis: 16em; }
+  #effort-options:not([hidden]) { min-width: min(152px, calc(100vw - 24px)); }
+  #effort-options, .picker-options { max-width: calc(100vw - 16px); }
+  #chat-pane > :is(#route-notice, #release-toast) {
+    position: fixed; max-width: min(380px, calc(100vw - 24px));
+    min-width: 0;
+  }
+}
+
+/* One size per glyph control, including disabled pager placeholders. */
+:is(.agy-pager-step, .dsh-info) { --agy-icon-size: 24px; }
+.conversation-more { --agy-icon-size: 26px; }
+:is(.quota-close, #iw-close, .language-close, .choice-later) { --agy-icon-size: 30px; }
+html :is(.icon-btn:not(#check-update-btn), #more-btn, #refresh-btn, #defaults-btn, #theme-btn,
+  #agy-glance-toggle, #followup-help, #tools-dialog .tl-icon, #tools-dialog .tl-cmd .tl-copy, .pv-head .pv-back,
+  .conversation-more, .agy-pager-nav .agy-pager-step, .dsh-info, .quota-close, #inspection-dialog #iw-close,
+  .language-close, .choice-later) {
+  box-sizing: border-box; flex: none; aspect-ratio: 1; padding: 0; border-radius: 999px;
+  width: var(--agy-icon-size, 28px); min-width: var(--agy-icon-size, 28px);
+  height: var(--agy-icon-size, 28px); min-height: var(--agy-icon-size, 28px);
+  &:focus-visible { outline-offset: -1px; }
+}
+.shell .header-controls .icon-btn:not(#check-update-btn) { border: 0; }
+/* These controls keep their natural width when they have a text label. */
+@media (max-width: 780px) {
+  #chat-pane #route-receipt {
+    box-sizing: border-box; width: 28px; height: 28px; min-width: 28px; min-height: 28px;
+    aspect-ratio: 1; padding: 0; border-radius: 999px;
+  }
+}
+@media (781px <= width <= 880px), (1051px <= width <= 1365px) {
+  .shell .header-controls #language-btn {
+    box-sizing: border-box; width: 28px; height: 28px; min-width: 28px; min-height: 28px;
+    aspect-ratio: 1; padding: 0; border-radius: 999px;
+  }
+}
+
+/* Unified circular dialog/popover close buttons with mathematically centered × */
+html :is(.quota-close, #inspection-dialog #iw-close, .language-close,
+  .choice-head .choice-later, #dispatch-tools .choice-later) {
+  position: relative; display: inline-flex; align-items: center; justify-content: center; flex: none;
+  margin: 0; border: 0; background: transparent; color: var(--ink-2);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, transform 80ms ease;
+}
+html :is(.quota-close, #inspection-dialog #iw-close, .language-close,
+  .choice-head .choice-later, #dispatch-tools .choice-later):hover:enabled {
+  background: var(--surface-warm); color: var(--ink);
+}
+html :is(.language-close, .choice-head .choice-later, #dispatch-tools .choice-later) > svg {
+  display: block; width: 15px; height: 15px;
+}
+html :is(.quota-close, #inspection-dialog #iw-close) {
+  font-size: 0; line-height: 0;
+}
+html :is(.quota-close, #inspection-dialog #iw-close)::before {
+  position: absolute; inset: 0; margin: auto;
+  content: ""; display: block; width: 14px; height: 14px;
+  background-color: currentColor;
+  -webkit-mask: var(--agy-close-mark) center / contain no-repeat;
+  mask: var(--agy-close-mark) center / contain no-repeat;
+}
+/* Action links keep a distinct hover color without an extra decoration. */
+.more-prompt:hover, .retry-detect:hover { color: var(--accent-text); }
+.more-prompt { transition: color 110ms ease; }
+
+/* Unified macOS text-field & textarea surfaces (kill double focus outline & jagged resize grip) */
+html :is(.native-resume :is(input, textarea), .tool-field input, .dsh-pages .tool-field input,
+  #approval-form input:not([type="checkbox"], [type="radio"]),
+  #inspection-dialog :is(input:not([type="checkbox"], [type="radio"]), textarea),
+  .branch-compose textarea) {
+  box-sizing: border-box;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  color: var(--ink);
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+html :is(.native-resume :is(input, textarea), .tool-field input, .dsh-pages .tool-field input,
+  #approval-form input:not([type="checkbox"], [type="radio"]),
+  #inspection-dialog :is(input:not([type="checkbox"], [type="radio"]), textarea),
+  .branch-compose textarea):hover:not(:disabled):not(:focus):not(:focus-visible) {
+  border-color: color-mix(in srgb, var(--ink) 18%, var(--border));
+}
+html :is(.native-resume :is(input, textarea), .tool-field input, .dsh-pages .tool-field input,
+  #approval-form input:not([type="checkbox"], [type="radio"]),
+  #inspection-dialog :is(input:not([type="checkbox"], [type="radio"]), textarea),
+  .branch-compose textarea):is(:focus, :focus-visible) {
+  outline: none !important;
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--action) 60%, var(--border)) !important;
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--action) 14%, transparent) !important;
+}
+html :is(.native-resume :is(input, textarea), #model-id, .tool-field input,
+  .reply-compose textarea, .branch-compose textarea)::placeholder {
+  color: var(--ink-3); opacity: 1;
+}
+html .native-resume :is(input, .picker-trigger), #dispatch-tools .dsh-folder-picker input {
+  box-sizing: border-box; min-height: 34px; height: 34px; border-radius: 10px; padding: 0 11px;
+}
+.native-resume label { font-size: 12.5px; }
+.native-resume input[data-cwd] { font-weight: 500; }
+#dispatch-tools #dsh-browse {
+  box-sizing: border-box; min-height: 34px; height: 34px; padding: 0 14px;
+  border-radius: 999px; font: 500 12px/1 var(--sans);
+}
+html .native-resume button:is([data-load], [data-more]) {
+  box-sizing: border-box; min-height: 27px; height: 27px; padding: 0 11px;
+  border-radius: 999px; font: 500 11.5px/1 var(--sans);
+}
+.native-resume .native-folder button[data-load] {
+  min-height: 28px; height: 28px; margin-bottom: 3px;
+}
+.native-resume button[data-more] { justify-self: center; }
+.native-resume button[data-load]:disabled { opacity: 1; transition: opacity 160ms ease 220ms; }
+.native-resume button[data-load]:disabled:hover { filter: brightness(.94); }
+.native-resume .native-fields { align-content: start; }
+html .native-resume [role="status"] {
+  border: 1px solid var(--border-soft); border-radius: 10px; padding: 10px 12px;
+  background: var(--surface-subtle);
+}
+html .native-resume textarea {
+  border-radius: 12px; padding: 10px 12px;
+  min-height: 96px; max-height: min(220px, 34dvh);
+  field-sizing: content; resize: none;
+  font: 400 13px/1.55 var(--sans);
+}
+/* Feedback stays on leaf controls. Layout anchors, toggles and live lists
+   never scale, including during pointer capture or an asynchronous save. */
+button:enabled:active:not(:has([popover], dialog, .task-options, [role="menu"])),
+summary:active {
+  filter: brightness(.94);
+}
+html[data-theme="dark"] button:enabled:active:not(:has([popover], dialog, .task-options, [role="menu"])),
+html[data-theme="dark"] summary:active { filter: brightness(1.04); }
+html :is(.icon-btn, .picker-trigger, .agy-history-btn, #mt-expand-btn,
+  #model-settings-btn, #workspace-btn, #codex-quota-btn, #route-receipt, #check-update-btn,
+  #codex-context .ctx-actions button, .conversation-more,
+  .agy-scope-seg button, .defaults-seg button, #model-policy button,
+  #more-menu button, #conversation-menu button, #effort-options button, .picker-options button):enabled:active {
+  background-color: var(--agy-pressed); color: var(--ink);
+}
+#task-picker .task-options { transform-origin: top right; }
+#conversation-menu { transform-origin: left center; }
+@media (width < 820px) {
+  #conversation-menu { transform-origin: right center; }
+}
+#effort-options, .picker-options { transform-origin: top left; }
+#effort-options[style*="top: auto"], .picker-options[style*="top: auto"] { transform-origin: bottom left; }
+
+@media (prefers-reduced-motion: no-preference) {
+  /* Asymmetric Apple press-and-rebound: 55ms direct pointer-down compression,
+     220ms physical spring rebound on release. Anchored equal-width field
+     triggers (#model-picker-btn, #next-effort, .picker-trigger) stay scale 1
+     so synchronous popover width measurement stays exact. */
+  html body :is(.chat-header .icon-btn, #codex-quota-btn, #route-receipt,
+    #check-update-btn, #mt-expand-btn, .agy-history-btn,
+    #codex-context .ctx-actions button, .conversation-more,
+    .choice-later, .quota-close, .language-close, #iw-close,
+    #model-settings-btn, #workspace-btn, .fast-switch,
+    .agy-scope-seg button, .defaults-seg button, #model-policy button,
+    .release-buttons button, .model-settings-footer button, .delete-actions button,
+    .native-resume footer button, .native-resume button:is([data-load], [data-more]),
+    .reply-actions button, .branch-compose button, .history-more, .older-events, .iw-pages button,
+    .update-bar button, .cli-update-row button, #empty-model-actions button,
+    .choice-footer button, #choice-effort, #choice-dsh-settings, #first-choice .language-pill) {
+    transition: scale 220ms cubic-bezier(.34, 1.36, .64, 1), background-color 110ms ease, /* impeccable-disable-line bounce-easing -- user-requested tactile Apple spring rebound */
+      border-color 110ms ease, color 110ms ease;
+  }
+  html body :is(.chat-header .icon-btn, #codex-quota-btn, #route-receipt,
+    #check-update-btn, #mt-expand-btn, .agy-history-btn,
+    #codex-context .ctx-actions button,
+    .choice-later, .quota-close, .language-close, #iw-close):enabled:active {
+    scale: .92;
+    transition-duration: 55ms, 0s, 0s, 0s;
+    transition-timing-function: cubic-bezier(.2, .8, .2, 1), ease, ease, ease;
+  }
+  html body :is(#model-settings-btn, #workspace-btn, .fast-switch,
+    .agy-scope-seg button, .defaults-seg button, #model-policy button,
+    .release-buttons button, .model-settings-footer button, .delete-actions button,
+    .native-resume footer button, .native-resume button:is([data-load], [data-more]),
+    .reply-actions button, .branch-compose button, .history-more, .older-events, .iw-pages button,
+    .update-bar button, .cli-update-row button, #empty-model-actions button,
+    .choice-footer button, #choice-effort, #choice-dsh-settings, #first-choice .language-pill):enabled:active {
+    scale: .95;
+    &:is(.history-more, .iw-pages button, .dsh-reader-pages .older-events) { scale: .92; }
+    transition-duration: 55ms, 0s, 0s, 0s;
+    transition-timing-function: cubic-bezier(.2, .8, .2, 1), ease, ease, ease;
+  }
+
+  /* Gear icon mechanical micro-rotation on press */
+  .shell #more-btn::before {
+    transition: transform 220ms cubic-bezier(.34, 1.36, .64, 1); /* impeccable-disable-line bounce-easing -- user-requested tactile Apple spring rebound */
+  }
+  .shell #more-btn:enabled:active::before {
+    transform: rotate(18deg);
+    transition-duration: 55ms;
+  }
+
+  /* Native iOS / macOS switch thumb stretch on press + spring travel (100% GPU compositor) */
+  .fast-switch .fast-thumb {
+    transform-origin: left center;
+    transition: transform 240ms cubic-bezier(.34, 1.32, .64, 1), scale 140ms cubic-bezier(.2, .8, .2, 1), /* impeccable-disable-line bounce-easing -- user-requested tactile Apple spring rebound */
+      background-color 140ms ease, color 140ms ease;
+  }
+  .fast-switch[aria-checked="true"] .fast-thumb {
+    transform-origin: right center;
+  }
+  .fast-switch:enabled:active .fast-thumb {
+    scale: 1.14 .94;
+  }
+  /* Keep anchored menus and popovers at their final bounds during entry. */
+  :is(#conversation-menu, #effort-options, .picker-options):not([hidden]),
+  #more-menu:not([hidden]), #codex-quota-card:popover-open,
+  #task-picker[open] .task-options, html[data-theme] dialog[open] {
+    animation: none;
+    transition: opacity 130ms cubic-bezier(.22, 1, .36, 1);
+  }
+  html[data-theme] dialog[open] {
+    transition-property: opacity, scale;
+  }
+  /* Keep settings fields at their final geometry from the first frame.
+     A quick second action can open a nested list during that frame. */
+  html dialog:is(#model-settings, #defaults-dialog)[open],
+  html dialog[open]:has(:popover-open) {
+    transition-property: opacity;
+  }
+  @starting-style {
+    :is(#conversation-menu, #effort-options, .picker-options):not([hidden]),
+    #more-menu:not([hidden]), #codex-quota-card:popover-open,
+    #task-picker[open] .task-options, html[data-theme] dialog[open] { opacity: 0; }
+    html[data-theme] dialog[open] { scale: .975; }
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html, html *, html *::before, html *::after {
+    scroll-behavior: auto !important;
+    transition-property: opacity, color, background-color, border-color !important;
+    transition-duration: 70ms !important;
+  }
+  html dialog[open], #chat-pane .pulse-dot, #chat-pane #route-notice::before,
+  .status-dot.running, .header-run-dot, .typing-dots span, .spinner {
+    animation: none !important;
+  }
+  #chat-pane > :is(#route-notice, #release-toast)[data-agy-fade="1"] { transform: translateX(-50%); }
+}
+
+/* Quick Glance shares the toolbar and quota popover with the full panel. */
+#agy-glance, #agy-glance-brand { display: none; }
+#chat-pane .header-controls #agy-glance-toggle {
+  display: inline-grid; place-items: center; flex: none;
+  border: 0; box-shadow: none; background: transparent;
+  color: var(--ink-2); cursor: pointer;
+}
+#chat-pane .header-controls #agy-glance-toggle:hover { background: var(--surface-warm); color: var(--ink); }
+#agy-glance-toggle svg {
+  display: block;
+  width: calc(var(--agy-tool-icon, 14px) + 1px);
+  height: calc(var(--agy-tool-icon, 14px) + 1px);
+  pointer-events: none;
+}
+html[data-agy-mode="glance"] #agy-glance-toggle g:last-child,
+html[data-agy-mode="full"] #agy-glance-toggle g:first-child { display: none; }
+@media (min-width: 520px) {
+  #chat-pane .header-controls #agy-glance-toggle { display: none; }
+}
+@media (width < 820px) {
+  html[data-agy-mode], html[data-agy-mode] :is(body, .shell) {
+    min-width: 0; width: 100%; overflow-x: hidden;
+  }
+  html[data-agy-mode] .shell { grid-template-columns: minmax(0, 1fr); }
+}
+@media (width < 520px) {
+  /* One horizontal scroller for the entire pane. Clip without creating a
+     second scroll container between the sticky controls and the shell. */
+  html:not([data-agy-mode="glance"]) .shell {
+    grid-template-columns: 520px;
+    overflow: auto hidden; overscroll-behavior-x: contain;
+  }
+  html:not([data-agy-mode="glance"]) #chat-pane {
+    min-height: 0; overflow: clip;
+    & > .chat-header {
+      --agy-tool-pad: 5.5px;
+      justify-content: flex-start;
+    }
+    /* Let the pair travel across the entire header, not just the quota. */
+    & > .chat-header .header-controls { display: contents; }
+    & #codex-quota-btn, & #more-wrap { margin-left: auto; }
+    & #codex-quota-btn:not([hidden]) ~ #more-wrap { margin-left: 0; }
+    & #more-wrap {
+      position: sticky; right: 12px; z-index: 1;
+      flex: none; align-items: center; gap: 4px; background: var(--canvas);
+      container-type: scroll-state;
+    }
+    & #more-wrap::after {
+      content: ""; position: absolute; inset: 0 -12px 0 100%; background: var(--canvas);
+    }
+    & :is(#route-fast, #model-settings-btn, #workspace-btn, #codex-quota-btn) {
+      scroll-margin-right: 86px;
+    }
+  }
+  @container scroll-state(stuck: right) {
+    #more-wrap::before {
+      content: ""; position: absolute; inset: 0 100% 0 -14px; pointer-events: none;
+      background: linear-gradient(to right, transparent, var(--canvas));
+    }
+  }
+}
+html[data-agy-mode] #codex-quota-card { max-width: calc(100vw - 16px); }
+html[data-agy-mode="glance"] #chat-pane > :not(.chat-header, dialog, #agy-glance),
+html[data-agy-mode="glance"] #chat-pane .chat-header > :is(#route-control, #thread-meta),
+html[data-agy-mode="glance"] #chat-pane .header-controls > :not(#codex-quota-btn, #codex-quota-card, #more-wrap),
+html[data-agy-mode="glance"] #chat-pane #more-btn {
+  display: none !important;
+}
+html[data-agy-mode="glance"] #chat-pane > .chat-header {
+  display: flex !important; align-items: center; flex-wrap: nowrap; justify-content: space-between;
+  box-sizing: border-box; gap: 8px; height: 42px; min-height: 42px; padding: 6px 14px;
+  border-bottom: 0; background: var(--canvas);
+}
+html[data-agy-mode="glance"] #chat-pane > .chat-header::after { display: none; }
+html[data-agy-mode="glance"] #chat-pane .chat-header .header-controls {
+  display: flex; flex: 0 1 auto; align-items: center; flex-wrap: nowrap; min-width: 0; margin-left: auto; gap: 6px;
+}
+html[data-agy-mode="glance"] #agy-glance-brand {
+  display: inline-flex; align-items: center; flex: none; gap: 7px; margin-left: 2px;
+  font: 600 13px/18px var(--sans); color: var(--ink);
+}
+#agy-glance-brand svg { display: block; width: 14px; height: 14px; flex: none; }
+html[data-sync-status="offline"] #agy-glance-brand svg { opacity: .55; }
+#agy-glance-status::before, #agy-glance-running::before {
+  content: ""; display: block; flex: none; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--agy-blue);
+}
+html[data-agy-mode="glance"] #chat-pane .chat-header #codex-quota-btn:not([hidden]) {
+  display: inline-flex; align-items: center; gap: 4.5px; width: auto; height: 26px; min-width: 0; flex: 0 1 auto;
+  padding: 0 9px 0 8px; background: var(--surface); border: 1px solid var(--border-soft); border-radius: 999px;
+  font: 500 11.5px/1 var(--sans); font-variant-numeric: tabular-nums;
+}
+html[data-agy-mode="glance"] #chat-pane #codex-quota-btn > svg {
+  display: block; width: var(--agy-tool-icon); height: var(--agy-tool-icon); flex: none;
+}
+html[data-agy-mode="glance"] #chat-pane #codex-quota-btn > span { display: block; min-width: 0; }
+html[data-agy-mode="glance"] #chat-pane #codex-quota-btn[hidden] { display: none; }
+html[data-agy-mode="glance"] #chat-pane .chat-header #codex-quota-btn:is(:hover,[aria-expanded="true"]) {
+  background: var(--surface-warm); border-color: var(--border);
+}
+#codex-quota-btn [data-tone="warn"] { color: var(--amber); }
+#codex-quota-btn [data-tone="low"] { color: var(--crimson); }
+
+html[data-agy-mode="glance"] #agy-glance {
+  display: block; flex: 1 1 auto; min-height: 0; overflow: hidden auto;
+  padding: 4px 12px 12px; color: var(--ink); background: var(--canvas);
+  font: 400 13px/1.5 var(--sans); font-variant-numeric: tabular-nums;
+}
+#agy-glance > * { max-width: 560px; margin-inline: auto; }
+#agy-glance [hidden] { display: none !important; }
+#agy-glance :is(h2, h3, p) { margin-block: 0; }
+#agy-glance #agy-glance-context {
+  padding: 0 4px 8px; color: color-mix(in srgb, var(--amber) 85%, var(--ink-2));
+  font: 400 11.5px/18px var(--sans);
+}
+#agy-glance-context strong { font-weight: 500; color: var(--amber); }
+#agy-glance-focus {
+  container-type: inline-size;
+  padding: 14px 15px 12px; border-radius: 14px; border: 1px solid var(--border-soft);
+  background: var(--surface); box-shadow: 0 2px 5px rgb(0 0 0 / 4%);
+}
+#agy-glance .ag-status-line, #agy-glance footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+}
+#agy-glance .ag-status-line { gap: 4px; }
+#agy-glance [data-state] { --gl-ink: var(--ink-2); --gl-bg: var(--surface-warm); }
+#agy-glance [data-state="running"] { --gl-ink: var(--accent-text); --gl-bg: var(--agy-tint); }
+#agy-glance [data-state="pending"] { --gl-ink: var(--amber); --gl-bg: var(--amber-soft); }
+#agy-glance [data-state="completed"] { --gl-ink: var(--sage); --gl-bg: var(--sage-soft); }
+#agy-glance [data-state="failed"] { --gl-ink: var(--crimson); --gl-bg: var(--crimson-soft); }
+#agy-glance-status {
+  display: inline-flex; align-items: center; gap: 6px; border-radius: 12px; padding: 2px 8px;
+  flex: none; white-space: nowrap;
+  color: var(--gl-ink); background: var(--gl-bg); font-size: 11.5px; line-height: 18px; font-weight: 500;
+}
+#agy-glance-status::before { background: currentColor; }
+#agy-glance [data-state="running"] #agy-glance-status::before { background: var(--agy-blue); }
+#agy-glance-time, #agy-glance-meta {
+  color: var(--ink-3); font-size: 11.5px; white-space: nowrap;
+}
+#agy-glance .ag-status-details, #agy-glance-time {
+  display: inline-flex; align-items: center; flex: none; gap: 6px; white-space: nowrap;
+}
+#agy-glance-time:empty { display: none; }
+#agy-glance #agy-glance-ctx {
+  --ctx-arc: color-mix(in srgb, var(--agy-blue) 80%, var(--ink-2));
+  display: inline-flex; align-items: center; gap: 4px; cursor: default;
+  color: var(--ink-3); font: 400 11.5px/18px var(--sans); font-variant-numeric: tabular-nums;
+}
+#agy-glance-ctx .ag-ctx-tokens { color: var(--ink-3); font-weight: 400; }
+#agy-glance-ctx svg { flex: none; display: block; }
+#agy-glance-ctx circle:first-child { stroke: color-mix(in srgb, var(--ink-3) 26%, transparent); }
+#agy-glance-ctx circle:last-child { stroke: var(--ctx-arc); }
+#agy-glance #agy-glance-ctx[data-tone="warn"] { --ctx-arc: var(--amber); }
+#agy-glance-ctx[data-tone="warn"] .ag-ctx-value {
+  color: color-mix(in srgb, var(--amber) 90%, var(--ink-2)); font-weight: 500;
+}
+#agy-glance #agy-glance-ctx[data-tone="high"] { --ctx-arc: var(--crimson); }
+#agy-glance-ctx[data-tone="high"] .ag-ctx-value { color: var(--crimson); font-weight: 500; }
+@container (width < 316px) {
+  #agy-glance #agy-glance-ctx { gap: 3px; }
+}
+@container (width < 284px) {
+  #agy-glance-focus[data-state="pending"] #agy-glance-status { padding-inline: 5px; gap: 4px; }
+}
+@container (width < 220px) {
+  /* Keep the pending count beside the ring even in a strip too narrow for the sentence. */
+  #agy-glance-focus[data-state="pending"] #agy-glance-time:not(:empty) {
+    font-size: 0;
+    &::after { content: "×" attr(data-count); font-size: 11.5px; }
+  }
+}
+@media (width < 280px) {
+  html[data-agy-mode="glance"] #agy-glance { padding-inline: 6px; }
+  #agy-glance-focus { padding-inline: 8px; }
+}
+#agy-glance-meta {
+  display: inline-flex; flex: 1; align-items: center; gap: 6px; min-width: 0; overflow: hidden;
+  line-height: 18px; color: var(--ink-2);
+}
+:is(#agy-glance-meta, .ag-recent-meta) > span {
+  display: inline-flex; align-items: center; gap: 6px; flex: none; min-width: 0;
+}
+:is(#agy-glance-meta, .ag-recent-meta) > span:first-child {
+  display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+}
+#agy-glance-meta > span.ag-meta-model:first-child {
+  display: inline-flex; align-items: center; gap: 4.5px;
+}
+#agy-glance-meta .ag-meta-model > svg {
+  flex: none; display: block;
+  color: color-mix(in srgb, var(--ink-2) 90%, var(--ink-3));
+}
+#agy-glance-meta .ag-meta-model-name {
+  flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+#agy-glance-meta > span + span { color: var(--ink-3); }
+:is(#agy-glance-meta, .ag-recent-meta) > span + span::before,
+#agy-glance-ctx:not([hidden]) + #agy-glance-time:not(:empty, [hidden])::before {
+  content: ""; display: block; width: 3px; height: 3px; flex: none;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink-2) 72%, transparent);
+}
+#agy-glance #agy-glance-title {
+  margin-block: 10px 5px; font: 600 15px/22px var(--sans); letter-spacing: -.01em;
+}
+#agy-glance-title, .ag-recent-title {
+  min-width: 0; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;
+}
+#agy-glance-summary {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+  min-height: 40px; line-height: 20px; overflow: hidden; overflow-wrap: anywhere; color: var(--ink-2);
+}
+#agy-glance footer { margin-top: 12px; }
+#agy-glance-summary:empty, #agy-glance footer:has(button[hidden]) { display: none; }
+#agy-glance button {
+  display: flex; align-items: center; gap: 4px; margin-block: 0; border: 0; cursor: pointer;
+  padding: 0; font: 500 12px/18px var(--sans); color: var(--accent-text); background: transparent;
+  border-radius: 8px; font-variant-numeric: tabular-nums;
+}
+#agy-glance #agy-glance-action {
+  box-sizing: border-box; flex: none; height: 23px; min-height: 23px;
+  padding: 0 8px 0 10px; margin-right: 0; gap: 3px;
+  border: 1px solid color-mix(in srgb, var(--agy-blue) 22%, var(--border-soft));
+  border-radius: 999px;
+  font: 500 11.5px/1 var(--sans); letter-spacing: .008em;
+  background: color-mix(in srgb, var(--agy-tint) 24%, var(--surface-subtle));
+}
+#agy-glance #agy-glance-action:hover {
+  background: color-mix(in srgb, var(--agy-tint) 52%, var(--surface-warm));
+  border-color: color-mix(in srgb, var(--agy-blue) 38%, var(--border));
+  box-shadow: 0 1px 2px rgb(0 0 0 / 8%);
+}
+@container (width < 344px) {
+  #agy-glance :is([data-state="completed"], [data-state="aborted"]) #agy-glance-action {
+    padding-inline: 7px 5px;
+  }
+}
+#agy-glance [data-state="pending"] #agy-glance-action {
+  height: 24px; min-height: 24px; border-color: transparent;
+  color: var(--on-action); background: var(--action); margin-right: 0; padding: 0 11px;
+}
+#agy-glance [data-state="pending"] #agy-glance-action:hover {
+  filter: brightness(1.05);
+}
+#agy-glance #agy-glance-running { width: 100%; margin-block: 5px 0; gap: 7px; padding: 7px 6px; }
+#agy-glance-running svg { margin-left: auto; }
+#agy-glance #agy-glance-recent { margin-top: 16px; }
+#agy-glance-recent h3 { padding: 0 4px 6px; font: 500 11.5px/18px var(--sans); color: var(--ink-3); }
+#agy-glance-recent button {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr) 16px; align-items: center; column-gap: 10px;
+  box-sizing: border-box; width: 100%; height: auto; min-height: 54px; padding: 9px 12px 9px 10px;
+  border: 1px solid var(--border-soft); border-radius: 11px; text-align: left;
+  background: color-mix(in srgb, var(--surface) 84%, var(--canvas));
+}
+#agy-glance-recent button + button { margin-top: 7px; }
+#agy-glance-recent button:hover { background: var(--surface-warm); border-color: var(--border); }
+.ag-recent-exec {
+  display: grid; place-items: center; width: 26px; height: 26px; border-radius: 999px;
+  background: color-mix(in srgb, var(--agy-tint) 76%, var(--surface)); color: var(--accent-text);
+}
+.ag-recent-exec svg { display: block; width: 14px; height: 14px; }
+.ag-recent-body { display: grid; min-width: 0; gap: 2px; }
+.ag-recent-title { font: 500 12.5px/18px var(--sans); color: var(--ink); }
+.ag-recent-meta {
+  display: flex; align-items: center; min-width: 0; gap: 6px; overflow: hidden; white-space: nowrap;
+  font: 400 11.5px/16px var(--sans); font-variant-numeric: tabular-nums; color: var(--ink-3);
+}
+#agy-glance-recent .ag-recent-meta > span:first-child { flex: 0 1 auto; }
+.ag-recent-status { display: grid; place-items: center; color: var(--gl-ink); }
+#agy-glance #agy-glance-running:hover { background: var(--surface-warm); }
+#agy-glance button:active { background: var(--agy-pressed); }
+@media (prefers-reduced-motion: reduce) {
+  #agy-glance-ctx circle:last-child { transition: none !important; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes agy-glance-spin {
+    from { transform: rotate(-90deg); }
+    to { transform: rotate(270deg); }
+  }
+  #agy-glance-ctx[data-tone="compacting"] circle:last-child {
+    transform-origin: center; animation: agy-glance-spin 1.6s linear infinite;
+  }
+  #agy-glance-ctx:not([data-tone="compacting"]) circle:last-child {
+    transition: stroke-dashoffset 280ms ease-out;
+  }
+  @keyframes agy-glance-pulse { 50% { opacity: .42; } }
+  #agy-glance [data-state="running"] #agy-glance-status::before,
+  #agy-glance-recent button[data-state="running"] .ag-recent-status circle:last-child {
+    animation: agy-glance-pulse 1.8s ease-in-out infinite;
+  }
+  #agy-glance button {
+    transition: scale 220ms ease-out, background-color 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
+  }
+  #agy-glance button:active { scale: .95; transition-duration: 55ms; }
+}
+/* === AGY_MONITOR_UI_PATCH_END === */

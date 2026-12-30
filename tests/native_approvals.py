@@ -48,7 +48,7 @@ def answer_event(row, decision, owner='room'):
                    row['prompt']+'\n</SYSTEM_MESSAGE>')
     call = dict(type='PLANNER_RESPONSE',source='MODEL',status='DONE',step_index=5,model='fixture',
                 created_at=datetime.now(timezone.utc).isoformat(),tool_calls=[
-                dict(name='call_mcp_tool',args=dict(ToolName=approvals.TOOL,ServerName='antigravity-codex-monitor_monitor',
+                dict(name='call_mcp_tool',args=dict(ToolName=approvals.TOOL,ServerName='agx-monitor_monitor',
                 Arguments=dict(nonce=row['nonce'],decision=decision,reason='Fixture request')))])
     event = dict(conversationId=owner,artifactDirectoryPath=str(logs.parents[1]),toolCall=call['tool_calls'][0])
     with patch.object(event_followup,'host_state',return_value=('active',logs.parents[1])):
@@ -208,7 +208,7 @@ def run(host,goal,delegated,readonly=False,control='',operation='create_text_rep
                                   attempt_id='attempt',expected_question_revision=1,delegation_nonce=row['nonce'],
                                   answers=dict(color=['Blue' if choice=='allow' else 'Red']))
                         folder=run_models.brain_roots()[0]/'room'
-                        call=dict(name='call_mcp_tool',args=dict(ServerName='antigravity-codex-monitor_monitor',
+                        call=dict(name='call_mcp_tool',args=dict(ServerName='agx-monitor_monitor',
                                   ToolName='reply_to_monitor_question',Arguments=args))
                         with patch.object(event_followup,'host_state',return_value=('active',folder)):
                             result=conversation.bind(dict(conversationId='room',artifactDirectoryPath=str(folder),toolCall=call))

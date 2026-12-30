@@ -64,7 +64,7 @@ def client(root, env):
             request("notifications/initialized", {}, True)
             assert "result" in request("tools/list", {})
             resources = request("resources/list", {})["result"]["resources"]
-            assert any(r["uri"] == "ui://antigravity-codex-monitor/app.html" for r in resources)
+            assert any(r["uri"] == "ui://agx-monitor/app.html" for r in resources)
             yield lambda params: request("tools/call", params)
             assert "result" in request("resources/list", {})
             proc.stdin.close()

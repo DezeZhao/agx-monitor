@@ -1,4 +1,5 @@
 """One ordered directory for the history menu, chat cards and pinned detail."""
+# AGY_MONITOR_HISTORY_PAGE_PATCH
 from collections import Counter, OrderedDict
 from copy import deepcopy
 import hashlib
@@ -12,6 +13,8 @@ from typing import NamedTuple
 import routing
 import run_models
 from monitor_language import active_language
+
+PANEL_PAGE_SIZE = 10
 
 
 def row_key(row):
@@ -82,7 +85,8 @@ def summary(row, *, minimal=False):
               "duration_s", "status", "last_event_ms", "model", "model_display", "effort", "model_inherited",
               "workspace_kind", "receipt_policy", "session_owner", "owner_revision", "cmd_count",
               "dsh_external_running", "dsh_external_started_ms", "awaiting_user", "native_session_id",
-              "worker_running", "cancel_token", "dsh_schedule_token", "stop_state", "activity_preview", "launch_state")
+              "worker_running", "cancel_token", "dsh_schedule_token", "stop_state", "activity_preview", "launch_state",
+              "codex_context", "dsh_context")
     turn = {k: last[k] for k in fields if k in last}
     turn.update(prompt=(last.get("prompt") or "")[:180], final_message=(last.get("final_message") or "")[:180],
                 events=[], files=[])
@@ -91,6 +95,8 @@ def summary(row, *, minimal=False):
                 first_started_ms=row.get("first_started_ms", first.get("started_ms")),
                 first_prompt=row.get("first_prompt") or (first.get("prompt") or "")[:180])
     if minimal:
+        turn.pop("codex_context", None)
+        turn.pop("dsh_context", None)
         for field in ("project_key", "project_root", "dsh_workspace"):
             data.pop(field, None)
         for field in ("project", "model", "display_title"):
@@ -220,8 +226,8 @@ def _database_stamp():
     return run_models.signature(db), routing.panel_wal_signature(db)
 
 
-def read(build, detail, *, stamp, conversation, deck, query, page, limit, sid="", did="",
-         deck_page=0, list_revision="", anchor="", focus_executor="", focus_owner="", force=False, changes=None):
+def read(build, detail, *, stamp, conversation, deck, query, page, limit=PANEL_PAGE_SIZE, sid="", did="",
+         deck_page=0, list_revision="", anchor="", focus_executor="", focus_owner="", force=False, changes=None, codex_only=False):
     """Keep ordered summaries separate from versioned, conversation-scoped live rows."""
     individual = os.environ.get("ANTIGRAVITY_MONITOR_FULL_LIVE_ROWS") == "1"
     if individual:
@@ -260,6 +266,12 @@ def read(build, detail, *, stamp, conversation, deck, query, page, limit, sid=""
     state = deepcopy(source)
     if changes and versions is not changes:
         state["codex_quota"] = changes["quota"]
+    # Share the full incremental catalog. Apply the panel preference before
+    # counting or slicing so a page can never be filled with hidden rows.
+    if codex_only:
+        directory = {k: row for k, row in directory.items() if k[0] == "codex"}
+        hits = [k for k in hits if k in directory]
+        state["pending_questions"] = [q for q in state["pending_questions"] if q.get("executor") != "dsh"]
     state["server_time_ms"] = routing.now_ms()
     if deck is None:
         deck = next((k[1] for k in directory if k[1]), "")
@@ -272,8 +284,8 @@ def read(build, detail, *, stamp, conversation, deck, query, page, limit, sid=""
     if conversation and query:
         owned = set(cards)
         history = [k for k in hits if k in owned]
-    deck_size = limit if shared else 50
-    identity = (*scope, deck, limit)
+    deck_size = limit if shared else PANEL_PAGE_SIZE
+    identity = (*scope, deck, limit, codex_only)
     version = _digest([identity, history, cards])
     latest = version
     current_cards, current_history = cards, history
@@ -292,6 +304,29 @@ def read(build, detail, *, stamp, conversation, deck, query, page, limit, sid=""
         state["list_updated"] = True
     if len(history) + len(cards) <= 20000:
         _remember(_orders, (identity, latest), (now, current_history, current_cards), 24)
+    # Count the same revision as the pager, before slicing or pinning detail.
+    # An explicitly empty owner wins over the conversation (displayOwner).
+    owners = []
+    for k in history:
+        row = directory[k]
+        owner = row.get("display_owner")
+        if owner is None:
+            owner = row["turns"][-1].get("session_owner")
+        owners.append(owner if owner is not None else row.get("conversation_id") or "")
+    chats = sorted(set(owners) - {""})
+    projects = routing.session_routes._project_chats(*chats) if chats else {}
+    counts = Counter()
+    active = set()
+    for k, owner in zip(history, owners):
+        row = directory[k]
+        if owner in projects:
+            group = projects[owner][1].lower()
+        else:
+            group = "local" if not owner and row.get("direction") == "local_codex" else "unknown"
+        counts[group] += 1
+        if row["status"] == "running":
+            active.add(group)
+    state.update(history_project_counts=dict(counts), history_project_running=sorted(active))
     page, rows, more = _slice(history, page, limit)
     deck_page, shown, deck_more = _slice(cards, page if shared else deck_page, deck_size)
     state.update(supports_task_paging=True, list_revision=version, history_page=page, history_total=len(history),
@@ -306,6 +341,10 @@ def read(build, detail, *, stamp, conversation, deck, query, page, limit, sid=""
         i, target = running[0]
         state["running_target"] = dict(key=target, page=i//deck_size, count=len(running))
     positions = {k:i//deck_size for i,k in enumerate(current_cards)}
+    # Match the compact JSON row key used by both history menus.
+    state["deck_positions"] = {
+        json.dumps(k, separators=(",", ":"), ensure_ascii=False): p for k, p in positions.items()
+    }
     questions = {}
     if state["pending_questions"]:
         dispatched = {job:k for k, row in directory.items() for job in row.get("dispatch_ids", ())}
@@ -396,7 +435,7 @@ def read(build, detail, *, stamp, conversation, deck, query, page, limit, sid=""
             _catalogs.pop(key, None)
         return read(build, detail, stamp="", conversation=conversation, deck=deck, query=query, page=page,
                     limit=limit, sid=sid, did=did, deck_page=deck_page, focus_executor=focus_executor,
-                    focus_owner=focus_owner, list_revision=list_revision, anchor=anchor, force=True)
+                    focus_owner=focus_owner, list_revision=list_revision, anchor=anchor, force=True, codex_only=codex_only)
     for cache_key, full in fresh:
         _remember(_live_rows, cache_key, deepcopy(full), 100)
     return state

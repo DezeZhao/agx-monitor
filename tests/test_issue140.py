@@ -1,6 +1,7 @@
 """The receipt policy and the approved destination are independent choices."""
 import sys
 import unittest
+from panel_fixture import base_panel
 from unittest.mock import patch
 import test_audit_panel as audit
 import test_session_routing as routes
@@ -163,7 +164,7 @@ class ReplyDestination(unittest.TestCase):
         import subprocess
         import threading
         self.prepare("silent")
-        page = (routes.base.PLUGIN / "ui/app.html").read_bytes()
+        page = base_panel(routes.base.PLUGIN / "ui/app.html")
         exercise = b"""<script>
         async function exercise() {
           const until = async (fn,label) => {
@@ -218,7 +219,7 @@ class ReplyDestination(unittest.TestCase):
             thread.start()
             try:
                 proc = subprocess.run([audit.chromium(), "--headless", "--disable-gpu", "--disable-background-networking",
-                    "--no-first-run", "--no-sandbox", "--no-proxy-server", "--user-data-dir=" + str(self.root/"profile"),
+                    "--no-first-run", "--no-sandbox", "--no-proxy-server", "--use-mock-keychain", "--password-store=basic", "--user-data-dir=" + str(self.root/"profile"),
                     "--virtual-time-budget=20000", "--dump-dom", f"http://127.0.0.1:{server.server_port}/"],
                     capture_output=True, encoding="utf-8", errors="replace", timeout=60, check=True)
             finally:

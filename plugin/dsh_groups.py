@@ -103,8 +103,8 @@ def request_title(workspace_id, previous, title):
     atomic_write(path, content)
 
 
-GROUP_START = "# BEGIN antigravity-codex-monitor workspace groups"
-GROUP_END = "# END antigravity-codex-monitor workspace groups"
+GROUP_START = "# BEGIN agx-monitor workspace groups"
+GROUP_END = "# END agx-monitor workspace groups"
 PLUGIN_ENTRY_ID = "antigravity-monitor-workspaces"
 REVISION = re.compile(r"[a-f0-9]{20}")
 DESKTOP_DIR = "desktop-bridge"

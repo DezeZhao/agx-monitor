@@ -185,7 +185,7 @@ class UpdateTests(unittest.TestCase):
         self.assertFalse(manager.runtime_state(poll=True)["reload_required"])
         with patch.object(updates, "monitor", manager):
             for bad in (None, b"{", b"\xff", b"null", b"{}", b'{"name":"other","version":"1.1.2"}',
-                        b'{"name":"antigravity-codex-monitor","version":"bad","version":"1.1.2"}',
+                        b'{"name":"agx-monitor","version":"bad","version":"1.1.2"}',
                         *[json.dumps({"name":updates.NAME, "version":v}).encode()
                           for v in (None, [1], "broken", "1.2", 1)]):
                 with self.subTest(manifest=bad):
@@ -295,7 +295,10 @@ class UpdateTests(unittest.TestCase):
             with ThreadPoolExecutor(max_workers=6) as pool:
                 results = list(pool.map(lambda _: self.manager.check(), range(12)))
             self.assertTrue(all(r["major_update"]["from_version"] == "1.1.2" for r in results))
-            self.assertIn("DSH", results[0]["major_update"]["message"])
+            message = results[0]["major_update"]["message"]
+            self.assertIn("agx-monitor", message)
+            self.assertIn("Codex", message)
+            self.assertNotRegex(message, "(?i)deepseek|dsh")
             api.assert_called_once()
             download.assert_not_called()
             self.assertGreater(updates.version_number("2.10.0"), updates.version_number("2.9.9"))
@@ -398,7 +401,9 @@ class UpdateTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "bad MCP"):
                     installer.install(args)
         self.assertIn("大版本更新", stream.getvalue())
-        self.assertIn("DSH", stream.getvalue())
+        self.assertIn("agx-monitor", stream.getvalue())
+        self.assertIn("Codex", stream.getvalue())
+        self.assertNotRegex(stream.getvalue(), "(?i)deepseek|dsh")
         self.assertEqual({p.name: p.read_bytes() for p in self.target.iterdir()}, before)
 
     def test_preview_check_is_read_only_and_install_requires_a_same_origin_post(self):

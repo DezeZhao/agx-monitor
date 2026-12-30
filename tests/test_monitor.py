@@ -861,23 +861,23 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual(worker.call_count, 2)
 
     def test_sdk_server_loading_and_metadata(self):
-        app_uri = 'ui://antigravity-codex-monitor/app.html'
+        app_uri = 'ui://agx-monitor/app.html'
         for sdk in ('fastmcp', 'mcp.server', 'mcp.server.mcpserver'):
             with self.subTest(sdk=sdk), patch.dict(sys.modules, self.server_modules(sdk=sdk)):
                 server = load('monitor_server', ROOT/'plugin/server.py')
                 implementation = (sys.modules['mcp.server.fastmcp'].FastMCP if sdk == 'fastmcp'
                                   else sys.modules[sdk].MCPServer)
                 self.assertIs(type(server.mcp).__base__, implementation)
-                self.assertEqual(server.mcp.name, 'antigravity-codex-monitor')
+                self.assertEqual(server.mcp.name, 'agx-monitor')
                 self.assertIn('conversation_id', server.mcp.instructions)
                 title, description, meta = server.mcp.tools['open_codex_monitor']
-                self.assertEqual(title, 'antigravity-codex-monitor')
+                self.assertEqual(title, 'agx-monitor')
                 self.assertTrue(description)
                 self.assertEqual(meta, {
                     'ui': {'resourceUri': app_uri},
                     'com.google.antigravity/ui': {'entrypoints': [
-                        {'type': 'aux_pane', 'title': 'antigravity-codex-monitor'},
-                        {'type': 'global', 'title': 'antigravity-codex-monitor'},
+                        {'type': 'aux_pane', 'title': 'agx-monitor'},
+                        {'type': 'global', 'title': 'agx-monitor'},
                     ]},
                 })
                 self.assertEqual([name for name, (_, _, spec) in server.mcp.tools.items()
@@ -899,7 +899,7 @@ class MonitorTests(unittest.TestCase):
                 for name in ("continue_monitor_dispatch", "steer_monitor_dispatch", "cancel_monitor_dispatch", "list_dsh_models", "list_codex_models"):
                     self.assertEqual(server.mcp.tools[name][2], {"ui": {"visibility": ["model", "app"]}})
                 self.assertEqual(server.mcp.resources[app_uri], (
-                    'Codex Monitor UI', 'text/html;profile=mcp-app', {'ui': {'prefersBorder': False}},
+                    'agx-monitor UI', 'text/html;profile=mcp-app', {'ui': {'prefersBorder': False}},
                 ))
 
     def test_panel_workspace_writes_opt_in_roundtrip(self):
@@ -1323,7 +1323,7 @@ if sys.argv[1] != 'child':
         patchfile = profile / "cordis.patch.yml"
         target = self.path / "installed"
         target.mkdir()
-        (target / "plugin.json").write_text('{"name":"antigravity-codex-monitor","version":"old"}', encoding="utf-8")
+        (target / "plugin.json").write_text('{"name":"agx-monitor","version":"old"}', encoding="utf-8")
         args = types.SimpleNamespace(target_dir=target, python=None, force=True)
         with patch.dict(os.environ, DSH_HOME=str(self.path / "dsh")), patch.object(installer, "DEFAULT_TARGET", target), \
              patch.dict(os.environ, CODEX_HOME=str(self.path/"history")), \
@@ -1696,7 +1696,7 @@ for line in sys.stdin:
         installer = load('installer', ROOT/'install.py')
         target = self.path/'installed'
         target.mkdir()
-        (target/'plugin.json').write_text('{"name":"antigravity-codex-monitor"}', encoding='utf-8')
+        (target/'plugin.json').write_text('{"name":"agx-monitor"}', encoding='utf-8')
         previous = str(self.path/'venv'/'python')
         config = {'mcpServers': {'monitor': {'command': previous,
                   'args': ['-u', '${PLUGIN_ROOT}/server.py', '--enable-http'], 'env': {'EXAMPLE': 'keep'}},
@@ -1721,7 +1721,7 @@ for line in sys.stdin:
         installer = load('installer', ROOT/'install.py')
         target = self.path/'installed'
         target.mkdir()
-        (target/'plugin.json').write_text('{"name":"antigravity-codex-monitor"}', encoding='utf-8')
+        (target/'plugin.json').write_text('{"name":"agx-monitor"}', encoding='utf-8')
         marker = target/'previous.txt'
         marker.write_text('previous install', encoding='utf-8')
         args = types.SimpleNamespace(target_dir=target, python=None, force=True)
@@ -2043,6 +2043,8 @@ const ownerView = source.slice(source.indexOf('function ownerLabel('),source.ind
 const { code } = transformSync(source.slice(start, end)+historyView+ownerView, { loader: 'ts' });
 const languageModule = require('esbuild').buildSync({entryPoints:['language.ts'], bundle:true,
   format:'iife', globalName:'languageModule', write:false}).outputFiles[0].text;
+const views = require('esbuild').buildSync({entryPoints:['panel-views.ts'], bundle:true,
+  format:'iife', globalName:'views', write:false}).outputFiles[0].text;
 const syntax = require('esbuild').buildSync({entryPoints:['highlighting.ts'], bundle:true,
   format:'iife', globalName:'syntax', write:false}).outputFiles[0].text;
 const feed = {querySelectorAll: () => []};
@@ -2055,7 +2057,7 @@ const context = {
   GEMINI_SVG: '', OPENAI_SVG: '', DSH_SVG: '', autoFollow: false, searchQuery: '', selectedSid: null,
   pinnedTarget: null, runningAtPinRelease: null,
 };
-vm.runInNewContext(languageModule + '\nObject.assign(this, languageModule);\n' + syntax + '\nObject.assign(this, syntax);\n' + code, context);
+vm.runInNewContext(views + '\nObject.assign(this, views);\n' + languageModule + '\nObject.assign(this, languageModule);\n' + syntax + '\nObject.assign(this, syntax);\n' + code, context);
 const fileRead = {tool:'read', is_shell:false, cmd:'read example.md'};
 const readTurn = {prompt:'只读任务：读取项目说明', started_ms:1000, cmd_count:0, files:[]};
 const largeTurn = {...readTurn, prompt:'重构跨模块的发布流程'};

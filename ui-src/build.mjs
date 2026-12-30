@@ -18,6 +18,8 @@ const built = await esbuild.build({
   format: 'iife',
   target: 'es2020',
   minify: true,
+  // Avoid logging the SDK transport payload on every poll.
+  pure: ['console.debug'],
   write: false,
 });
 
@@ -860,6 +862,15 @@ div.trace-summary { cursor: default; }
 .muted { color: var(--ink-3); }
 `;
 
+const patchDir = path.resolve(here, '..', 'ui-patch', 'patches');
+const patchCss = fs.readFileSync(path.join(patchDir, 'monitor-ui-agy.css'), 'utf8').trim();
+const patchJs = fs.readFileSync(path.join(patchDir, 'monitor-ui-ext.js'), 'utf8').trim();
+if (!patchCss.startsWith('/* === AGY_MONITOR_UI_PATCH_START ') ||
+    !patchCss.endsWith('/* === AGY_MONITOR_UI_PATCH_END === */') ||
+    !patchJs || /<\/script/i.test(patchJs)) {
+  throw new Error('Invalid agx-monitor UI patch');
+}
+
 const html = `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -868,7 +879,7 @@ ${syntaxLicense}
 -->
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Codex Monitor</title>
+<title>agx-monitor</title>
 <script>
 for (const {family, weight, style, data} of ${JSON.stringify(panelFonts)}) {
   const bytes = Uint8Array.from(atob(data), char => char.charCodeAt(0));
@@ -887,6 +898,7 @@ ${fs.readFileSync(path.join(here, 'inspection.css'), 'utf8')}
 ${fs.readFileSync(path.join(here, 'approvals.css'), 'utf8')}
 ${fs.readFileSync(path.join(here, 'trail.css'), 'utf8')}
 ${fs.readFileSync(path.join(here, 'panel-views.css'), 'utf8')}
+${patchCss}
 </style>
 </head>
 <body>
@@ -1450,6 +1462,11 @@ ${dshLicense}
   </section>
 </div>
 <script>${js}</script>
+<!-- === AGY_MONITOR_UI_EXT_START v4 === -->
+<script>
+${patchJs}
+</script>
+<!-- === AGY_MONITOR_UI_EXT_END === -->
 </body>
 </html>`;
 

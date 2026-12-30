@@ -110,14 +110,14 @@ def repair_desktop(root):
     return bool(result)
 
 
-NAME = "antigravity-codex-monitor"
-REPO = "Lyl101010/" + NAME
+NAME = "agx-monitor"
+REPO = "DezeZhao/" + NAME
 LATEST_API = f"https://api.github.com/repos/{REPO}/releases/latest"
 LATEST_METADATA = f"https://github.com/{REPO}/releases/latest/download/monitor-update.json"
 NOTICE_FILE = "major-upgrade.json"
 MAX_ZIP = 32 * 1024 * 1024
 MAX_UNPACKED = 128 * 1024 * 1024
-MAJOR_MESSAGE = "2.x 新增 DeepSeek Harness（DSH）。你可以继续只用 Codex，也可以安装 DSH 后在每个对话中选择执行器。"
+MAJOR_MESSAGE = "请重新加载 agx-monitor，再打开面板检查 Codex 设置。"
 
 
 def version_number(value):

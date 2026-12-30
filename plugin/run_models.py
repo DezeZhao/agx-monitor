@@ -1,7 +1,9 @@
 """Read per-dispatch model facts from the host transcript and DSH's native session log."""
+# AGY_MONITOR_RUN_MODELS_PATCH
 import json
 import os
 import re
+import uuid
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -46,47 +48,98 @@ def signature(path):
         return None
 
 
-def _dispatch_ids(call, conversation=""):
-    if not isinstance(call, dict) or not isinstance(call.get("args"), dict):
-        return ()
-    args = call["args"]
-    name = call.get("name", "")
-    tools = ("open_codex_monitor", "open_codex_monitor_batch", "continue_monitor_dispatch")
+_DISPATCH_TOOLS = ("open_codex_monitor", "open_codex_monitor_batch", "continue_monitor_dispatch",
+                   "steer_monitor_dispatch", "reply_to_monitor_question")
+_MATCH_WINDOW_MS = 15_000
+
+
+def _text(value):
+    """Compact transcripts also JSON-quote individual string arguments."""
+    if not isinstance(value, str):
+        return ""
+    value = value.strip()
+    if len(value) >= 2 and value[0] == value[-1] == '"':
+        value = value[1:-1].strip()
+    return value
+
+
+def _logged_arguments(value):
+    # The compact log can end mid-message. Keep complete fields before that
+    # string (notably the parent), never infer a key from the message itself.
+    if isinstance(value, str) and re.search(r"\n<truncated \d+ bytes>$", value):
+        prefix = value.rsplit("\n<truncated ", 1)[0]
+        try:
+            return decode_object(prefix)
+        except json.JSONDecodeError as exc:
+            if prefix[exc.pos:exc.pos + 1] != '"' or not prefix[:exc.pos].rstrip().endswith(":"):
+                raise
+            return decode_object(prefix[:exc.pos] + "null}")
+    return decode_object(value)
+
+
+def _dispatch_keys(call, conversation=""):
+    """Return (child IDs, parent ID), allowing a server-generated child ID."""
+    if not isinstance(call, dict):
+        return None
+    name = _text(call.get("name"))
     try:
+        args = decode_object(call.get("args"))
         if name == "call_mcp_tool":
-            tool = str(args.get("ToolName", "")).strip('"')
-            if tool not in tools or "codex-monitor" not in str(args.get("ServerName", "")).replace("_", "-"):
-                return ()
-            args = args.get("Arguments")
-            if isinstance(args, str):
-                args = decode_object(args)
+            server = _text(args.get("ServerName")).replace("_", "-")
+            if not any(alias in server for alias in ("agx-monitor", "codex-monitor")):
+                return None
+            name = _text(args.get("ToolName"))
+            if name not in _DISPATCH_TOOLS:
+                return None
+            args = _logged_arguments(args.get("Arguments"))
         else:
-            tool = next((t for t in tools if name == t or str(name).endswith("_"+t)), None)
-            if not tool:
-                return ()
+            name = next((tool for tool in _DISPATCH_TOOLS
+                         if name == tool or name.endswith("_" + tool)), None)
+            if not name:
+                return None
             if "Arguments" in args:
-                args = unpack_native({k: v for k, v in args.items() if k != "toolSummary"})
+                envelope = {k: v for k, v in args.items() if k != "toolSummary"}
+                envelope["Arguments"] = _logged_arguments(envelope["Arguments"])
+                args = unpack_native(envelope)
     except (ValueError, RecursionError):
-        return ()
-    if not isinstance(args, dict):
-        return ()
-    if tool == "continue_monitor_dispatch":
-        if not args.get("reply") or not args.get("parent_dispatch_id") or args.get("origin") == "panel":
-            return ()
-        child = args.get("dispatch_id")
-        if not child:
+        return None
+
+    did = _text(args.get("dispatch_id"))
+    if name == "open_codex_monitor_batch":
+        items = args.get("tasks")
+        if not isinstance(items, list) or len(items) > 50:
+            return None
+        ids = tuple(_text(t["dispatch_id"]) for t in items if isinstance(t, dict)
+                    and t.get("prompt") and _text(t.get("dispatch_id")))
+        return (ids, "") if ids else None
+    if name == "open_codex_monitor":
+        return ((did,) if did else (), "") if _text(args.get("prompt")) else None
+    if name == "continue_monitor_dispatch":
+        parent = _text(args.get("parent_dispatch_id"))
+        if not parent or did == parent or _text(args.get("origin")) == "panel":
+            return None
+        if not did and args.get("reply"):
             import dsh_alerts
             try:
                 alerts = dsh_alerts.options(args.get("receipt_policy"), args.get("notify_mode"))
-                child = continuation_id({"conversation_id": conversation, **args}, alerts)
+                did = continuation_id({"conversation_id": conversation, **args}, alerts)
             except (ValueError, TypeError, RecursionError):
-                return ()
-        return (child,) if isinstance(child, str) and child != args["parent_dispatch_id"] else ()
-    items = args.get("tasks") if tool == "open_codex_monitor_batch" else [args]
-    if not isinstance(items, list) or len(items) > 50:
-        return ()
-    return tuple(t["dispatch_id"] for t in items if isinstance(t, dict) and t.get("prompt")
-                 and isinstance(t.get("dispatch_id"), str))
+                return None
+        return ((did,) if did else (), parent)
+
+    # For steers and question replies, dispatch_id identifies the *parent*.
+    # Derive the child exactly as routing.submit_steer / _continue_reply do.
+    kind = "steer" if name == "steer_monitor_dispatch" else "reply"
+    key = _text(args.get(kind + "_id"))
+    if not key:
+        return (), did
+    child = uuid.uuid5(uuid.NAMESPACE_URL, f"antigravity-monitor/{kind}/{key}")
+    return (f"{kind}-{child.hex}",), did
+
+
+def _dispatch_ids(call, conversation=""):
+    keys = _dispatch_keys(call, conversation)
+    return keys[0] if keys else ()
 
 
 def _dispatch_id(call):
@@ -95,28 +148,37 @@ def _dispatch_id(call):
 
 @lru_cache(maxsize=24)
 def _transcript(path, stamp):
-    found = {}
+    found, calls = {}, []
     try:
         with path.open(encoding="utf-8") as stream:
             for line in stream:
-                if "open_codex_monitor" not in line and "continue_monitor_dispatch" not in line:
+                if not any(tool in line for tool in _DISPATCH_TOOLS):
                     continue
                 try:
                     rec = json.loads(line)
-                except ValueError:
+                except (ValueError, RecursionError):
                     continue
-                if not isinstance(rec, dict) or not isinstance(rec.get("model"), str):
+                if not isinstance(rec, dict) or not isinstance(rec.get("tool_calls"), list):
                     continue
-                for call in rec.get("tool_calls") or ():
-                    for did in _dispatch_ids(call, path.parents[2].name):
-                        try:
-                            ts = datetime.fromisoformat(rec["created_at"].replace("Z", "+00:00")).timestamp() * 1000
-                        except (ValueError, KeyError, AttributeError, OSError, OverflowError):
-                            ts = 0
-                        found.setdefault(did, []).append((ts, split_model(rec["model"], rec.get("reasoning_effort"))))
+                label = split_model(rec.get("model"), rec.get("reasoning_effort"))
+                if not label[0]:
+                    continue
+                try:
+                    ts = datetime.fromisoformat(rec["created_at"].replace("Z", "+00:00")).timestamp() * 1000
+                except (ValueError, KeyError, AttributeError, OSError, OverflowError):
+                    ts = None
+                for call in rec["tool_calls"]:
+                    keys = _dispatch_keys(call, path.parents[2].name)
+                    if keys is None:
+                        continue
+                    ids, parent = keys
+                    for did in ids:
+                        found.setdefault(did, []).append((ts, label))
+                    if ts is not None:
+                        calls.append((ts, parent, label))
     except (OSError, UnicodeError):
         pass
-    return found
+    return found, calls
 
 
 def transcript_paths(cid):
@@ -132,13 +194,26 @@ def brain_roots():
 
 
 def dispatcher(job):
+    created = job["created"]
+    parent = job["parent_dispatch_id"] if "parent_dispatch_id" in job.keys() else None
+    nearest = None
     for path in transcript_paths(job["conversation"]):
         stamp = signature(path)
-        if stamp:
-            matches = _transcript(path, stamp).get(job["id"])
-            if matches:
-                return min(matches, key=lambda item: abs(item[0] - job["created"]))[1]
-    return "", ""
+        if not stamp:
+            continue
+        found, calls = _transcript(path, stamp)
+        matches = found.get(job["id"])
+        if matches:
+            return min(matches, key=lambda item: abs(item[0] - created) if item[0] is not None else float("inf"))[1]
+        # A nearby call must never mask an exact ID in a later transcript.
+        for ts, target, label in calls:
+            if parent and target and target != parent:
+                continue
+            delta = abs(ts - created)
+            rank = (bool(parent and not target), delta)
+            if delta <= _MATCH_WINDOW_MS and (nearest is None or rank < nearest[0]):
+                nearest = rank, label
+    return nearest[1] if nearest else ("", "")
 
 
 @lru_cache(maxsize=64)

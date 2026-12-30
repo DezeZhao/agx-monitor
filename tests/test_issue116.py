@@ -56,7 +56,7 @@ class AnswerDelegation(unittest.TestCase):
         folder = run_models.brain_roots()[0]/owner
         call = dict(name='reply_to_monitor_question',args=args)
         if wrapped:
-            call = dict(name='call_mcp_tool',args=dict(ToolName=call['name'],ServerName='antigravity-codex-monitor_monitor',
+            call = dict(name='call_mcp_tool',args=dict(ToolName=call['name'],ServerName='agx-monitor_monitor',
                                                        Arguments=json.dumps(args)))
         with patch.object(event_followup,'host_state',return_value=('active',folder)):
             return conversation.bind(dict(conversationId=owner,artifactDirectoryPath=str(folder),toolCall=call))['decision']

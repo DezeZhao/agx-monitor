@@ -88,7 +88,7 @@ def main():
         sha = subprocess.check_output(["git", "rev-parse", "--verify", f"{args.revision}^{{commit}}"], cwd=root, text=True).strip()
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=root, text=True).strip()
         if sha == head and subprocess.check_output(
-                ["git", "status", "--porcelain", "--", *INPUTS, "ui-src", ".codex-plugin"], cwd=root):
+                ["git", "status", "--porcelain", "--", *INPUTS, "ui-src", "ui-patch", ".codex-plugin"], cwd=root):
             parser.error("Release inputs differ from HEAD. Use WORKTREE for an unpublished candidate.")
         manifest = json.loads(subprocess.check_output(["git", "show", f"{sha}:plugin/plugin.json"], cwd=root))
     name, tag = manifest["name"], "v" + manifest["version"]
@@ -118,7 +118,7 @@ def main():
                         raise ValueError(f"Missing release file: {rel}")
         pending.replace(archive)
     asset = {"name": archive.name, "state": "uploaded", "size": archive.stat().st_size,
-             "browser_download_url": f"https://github.com/Lyl101010/{name}/releases/download/{tag}/{archive.name}",
+             "browser_download_url": f"https://github.com/DezeZhao/{name}/releases/download/{tag}/{archive.name}",
              "digest": "sha256:" + hashlib.sha256(archive.read_bytes()).hexdigest()}
     metadata = {"tag_name": tag, "draft": False, "prerelease": False, "assets": [asset]}
     if args.notes_file:

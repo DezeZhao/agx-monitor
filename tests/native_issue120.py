@@ -61,7 +61,7 @@ def scenario(repo, dsh):
         did = 'job-'+str(i)
         args = dict(dispatch_id=did,prompt='Check probe-'+str(i),cwd=str(cwd),mode=mode)
         event = dict(conversationId=owner,toolCall=dict(name='call_mcp_tool',
-             args=dict(ServerName='antigravity-codex-monitor_monitor',ToolName='open_codex_monitor',
+             args=dict(ServerName='agx-monitor_monitor',ToolName='open_codex_monitor',
                        Arguments=json.dumps(args))))
         bound = conversation.bind(event)['overwrite']['Arguments']
         assert isinstance(bound,dict) and bound['conversation_id']==owner

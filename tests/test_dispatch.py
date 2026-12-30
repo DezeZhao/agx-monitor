@@ -485,7 +485,7 @@ class DispatchTests(unittest.TestCase):
         for tool in ('open_codex_monitor', 'set_monitor_executor', 'get_dispatch_status', 'continue_monitor_dispatch',
                      'steer_monitor_dispatch', 'cancel_monitor_dispatch', 'reply_to_monitor_question',
                      'list_codex_models', 'list_dsh_models', 'list_dsh_workspaces', 'manage_dsh_workspace'):
-            direct = 'mcp_antigravity-codex-monitor_monitor_' + tool
+            direct = 'mcp_agx-monitor_monitor_' + tool
             self.assertIsNotNone(re.search(hook['matcher'], direct))
             event = dict(conversationId='chat-a', toolCall=dict(name=direct, args={}))
             self.assertEqual(bind(event)['overwrite'], {'conversation_id': 'chat-a'})
@@ -495,7 +495,7 @@ class DispatchTests(unittest.TestCase):
                     params = dict(dispatch_id='job', prompt='只读测试\n🎨', answers={'q':['a']})
                     if owner:
                         params['conversation_id'] = owner
-                    args = dict(ServerName='antigravity-codex-monitor_monitor', ToolName=tool, Arguments=params)
+                    args = dict(ServerName='agx-monitor_monitor', ToolName=tool, Arguments=params)
                     if encoded:
                         args = {key: json.dumps(value, ensure_ascii=False) for key, value in args.items()}
                     event['toolCall'] = dict(name='call_mcp_tool', args=args)
@@ -1019,10 +1019,10 @@ class DispatchTests(unittest.TestCase):
         logs.mkdir(parents=True)
         args = dict(dispatch_id="second", parent_dispatch_id="first", reply="more")
         name = "continue_monitor_dispatch"
-        call = dict(name="mcp_antigravity-codex-monitor_monitor_" + name, args=args)
+        call = dict(name="mcp_agx-monitor_monitor_" + name, args=args)
         self.assertEqual(run_models._dispatch_ids(call), ("second",))
         self.assertEqual(run_models._dispatch_ids(dict(name=name, args=dict(Arguments=json.dumps(args)))), ("second",))
-        lazy = dict(name="call_mcp_tool", args=dict(ToolName=name, ServerName="antigravity-codex-monitor_monitor",
+        lazy = dict(name="call_mcp_tool", args=dict(ToolName=name, ServerName="agx-monitor_monitor",
                                                    Arguments=json.dumps(args)))
         self.assertEqual(run_models._dispatch_ids(lazy), ("second",))
         self.assertEqual(run_models._dispatch_ids(dict(name=name, args=dict(args, origin="panel"))), ())
@@ -1068,7 +1068,7 @@ class DispatchTests(unittest.TestCase):
             args = {"dispatch_id": did, "prompt": "a task"}
             return {"model": model, "created_at": "2026-01-01T00:00:00Z", "tool_calls": [
                 {"name": "call_mcp_tool", "args": {"ToolName": "open_codex_monitor",
-                 "ServerName": "antigravity-codex-monitor_monitor", "Arguments": json.dumps(args)}}]}
+                 "ServerName": "agx-monitor_monitor", "Arguments": json.dumps(args)}}]}
         (logs / "transcript.jsonl").write_text("\n".join(json.dumps(x) for x in (
             call("first", "gemini-4-hydrogen-medium"), call("second", "gemini-4-hydrogen-xhigh"))), encoding="utf8")
         session = home / "sessions/workspace/session-local"

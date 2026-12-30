@@ -75,7 +75,7 @@ class Notifications(unittest.TestCase):
         args = dict(dispatch_id='first',conversation_id=self.owner,prompt='test',mode='read-only',
                     receipt_policy='silent',notify_mode=None)
         event = dict(conversationId=self.owner,artifactDirectoryPath=str(self.brain/self.owner),
-                     toolCall=dict(name='mcp_antigravity-codex-monitor_monitor_open_codex_monitor',args=args))
+                     toolCall=dict(name='mcp_agx-monitor_monitor_open_codex_monitor',args=args))
         def hook():
             script = self.plugin/'scripts/conversation.py'
             proc = subprocess.run([sys.executable,str(script)],input=json.dumps(event).encode(),

@@ -2525,8 +2525,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 selected = opts.get("conversation_id", [None])[0]
                 language = preferred_language()
                 preview = get("preview") == "1"
-                limit = min(200, max(1, int(get("limit")))) if re.fullmatch(r"\d{1,3}", get("limit")) else 25
                 page = int(get("page")) if re.fullmatch(r"\d{1,6}", get("page")) else None
+                codex_only = get("codex_only") == "1"
+                default_limit = history_page.PANEL_PAGE_SIZE if page is not None else 25
+                limit = min(200, max(1, int(get("limit")))) if re.fullmatch(r"\d{1,3}", get("limit")) else default_limit
                 if selected and not routing.is_identity(selected):
                     self.send_error(400)
                     return
@@ -2536,13 +2538,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                          compute_fingerprint(sid, did, catalog=page is not None and not get("last_fingerprint")))
                 changes = {}
                 stamp = page_stamp(files, changes)
-                fp = hashlib.sha256(json.dumps([language, query, sid, did, selected, preview, limit, page, scope,
+                fp = hashlib.sha256(json.dumps([language, query, sid, did, selected, preview, limit, page, scope, codex_only,
                     deck_page, revision, get("focus_executor"), get("focus_owner"), get("anchor"), stamp]).encode()).hexdigest()
                 if fp == get("last_fingerprint"):
                     data = {"language": language, "changed": False, "fingerprint": fp, "server_time_ms": routing.now_ms()}
                 else:
                     if page is not None:
-                        data = task_page(stamp=stamp, changes=changes, conversation=scope, deck=selected, query=query, page=page,
+                        data = task_page(stamp=stamp, changes=changes, codex_only=codex_only, conversation=scope, deck=selected, query=query, page=page,
                                          limit=limit, sid=sid, did=did, deck_page=deck_page, list_revision=revision,
                                          focus_executor=get("focus_executor"), focus_owner=get("focus_owner"),
                                          anchor=get("anchor")[:512])

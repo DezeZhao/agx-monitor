@@ -2,7 +2,7 @@ import {
   App,
   applyDocumentTheme,
 } from '@modelcontextprotocol/ext-apps';
-import { panelIcon, wireDefaultPages, checkpointList } from './panel-views';
+import { codexOnly, hiddenProvider, panelIcon, wireDefaultPages, checkpointList } from './panel-views';
 import { showAccess } from './session-access';
 import { bindApprovals } from './approvals';
 import { bindChildren } from './children';
@@ -248,7 +248,7 @@ export type { DashboardState, Turn, Session, Executor, CodexSpeed };
 const isWebMode = window.parent === window;
 let demoMode = false;
 
-const newApp = () => new App({ name: 'Codex Monitor', version: '2.8.15' }, {});
+const newApp = () => new App({ name: 'agx-monitor', version: '2.8.15' }, {});
 let app = isWebMode ? null : newApp();
 let releasePanel: ReturnType<typeof wireUpdates> | undefined;
 
@@ -594,6 +594,7 @@ function conversationRow(session: Session, list: string, selectButton: string): 
 function turnModel(turn?: Turn): string {
   if (!turn) return '';
   const actual = turn.model_display || turn.model;
+  if (hiddenProvider(actual || '') || hiddenProvider(turn.launch_codex_model || '')) return '';
   if (actual && turn.model_inherited) return tr("上轮记录 · ") + actual;
   const requested = turn.launch_codex_model;
   if (actual && requested && actual !== requested) return tr("请求 ") + requested + tr(" / 运行记录 ") + actual;
@@ -678,7 +679,7 @@ function updateQuietTimes(): void {
 
 function runLabel(model: string | undefined, effort: string | undefined, status: string, fast = false): string {
   const waiting = status === 'running';
-  const knownModel = model && !['unknown', 'config default'].includes(model);
+  const knownModel = model && !hiddenProvider(model) && !['unknown', 'config default'].includes(model);
   if (waiting && !knownModel && !effort && !fast) return `<span class="model-tag">${tr("正在获取模型信息…")}</span>`;
   const name = knownModel ? model : waiting ? tr("模型待确认") : tr("模型未记录");
   const level = effort ? effort.replace(/^./, c => c.toUpperCase()) : waiting ? tr("强度待确认") : tr("强度未记录");
@@ -1307,7 +1308,7 @@ function applyTheme(theme: string | undefined): void {
     themeBtn.innerHTML = themeIcon;
     themeBtn.title = themeAction;
   }
-  if (menuTheme) {
+  if (menuTheme && !menuTheme.hasAttribute('aria-controls')) {
     menuTheme.innerHTML = themeIcon;
     menuTheme.append(mode === 'dark' ? tr("切换浅色") : tr("切换深色"));
     menuTheme.title = themeAction;
@@ -1532,7 +1533,7 @@ function syncRouteUi(followup?: FollowupMode, executor?: Executor, status?: stri
   const requested = pending?.requested_codex_model;
   const note = document.getElementById('choice-model');
   if (note) {
-    note.hidden = !requested;
+    note.hidden = !requested || hiddenProvider(requested);
     note.textContent = requested ? tr("本次指定的 Codex 模型：") + requested : '';
   }
   document.documentElement.setAttribute('data-route', route || 'neutral');
@@ -1614,7 +1615,7 @@ function syncRouteUi(followup?: FollowupMode, executor?: Executor, status?: stri
     toolbarFast.setAttribute('aria-label', toolbarFast.title);
   }
   const owner = state.conversation_id;
-  const inspectOwner = app && !demoMode && bound && !allHistory && owner && (!hostConversation || hostConversation === owner) ? owner : '';
+  const inspectOwner = !codexOnly && app && !demoMode && bound && !allHistory && owner && (!hostConversation || hostConversation === owner) ? owner : '';
   bindApprovals(inspectOwner,language==='en',async (data)=>{
     if (!app || !owner || state.conversation_id!==owner || allHistory || (hostConversation && hostConversation!==owner)) throw Error();
     const result=await app.callServerTool({name:'control_dsh_approvals',arguments:{conversation_id:owner,data}},{timeout:380000});
@@ -1631,9 +1632,9 @@ function syncRouteUi(followup?: FollowupMode, executor?: Executor, status?: stri
     const reply=result.structuredContent as any;
     if (result.isError) throw Error(reply?.error||'');
     return reply;
-  }, app && !demoMode && !isWebMode && allHistory && !state.new_chat_defaults
+  }, !codexOnly && app && !demoMode && !isWebMode && allHistory && !state.new_chat_defaults
     ? {target:currentScopeOwner(), select:switchToInspection} : undefined,
-    isWebMode && !demoMode ? {resolve:resolveScheduleTarget,send:sendSchedule} : undefined);
+    !codexOnly && isWebMode && !demoMode ? {resolve:resolveScheduleTarget,send:sendSchedule} : undefined);
   const hideAccess = !app || state.write_sandbox !== 'full-access';
   const fullAccess = document.getElementById('full-access-note');
   if (fullAccess) fullAccess.hidden = hideAccess;
@@ -2091,12 +2092,13 @@ function hasDeck(rows:Session[]) {
   return (state.deck_total ?? rows.length) > 1 && rows.length > 0;
 }
 
+const PANEL_PAGE_SIZE = 10;
+
 function pager(deck: boolean): string {
   if (!state.supports_session_detail) return '';
   const index = (deck ? state.deck_page : state.history_page) || 0;
-  const size = deck || !allHistory ? 50 : 15;
   const total = deck ? state.deck_total : state.history_total;
-  const hasNext = deck ? state.deck_more : state.history_more ?? ((state.history_keys?.length ?? state.sessions?.length ?? 0) >= size);
+  const hasNext = deck ? state.deck_more : state.history_more ?? ((state.history_keys?.length ?? state.sessions?.length ?? 0) >= PANEL_PAGE_SIZE);
   const address = deck ? ' data-deck="1"' : '';
   const button = (page:number, label:string, action='') =>
     `<button type="button" class="history-more" data-page="${page}"${address} data-action="${action}">${label}</button>`;
@@ -2105,7 +2107,7 @@ function pager(deck: boolean): string {
     allHistory ? tr("历史共 {0} 笔", total) : tr("共 {0} 笔", total));
   if (hasNext || index) {
     if (index) parts.push(button(index-1, tr("上一页")));
-    parts.push(total == null ? String(index + 1) : tr("第 {0}/{1} 页", index+1, Math.max(1, Math.ceil(total/size))));
+    parts.push(total == null ? String(index + 1) : tr("第 {0}/{1} 页", index+1, Math.max(1, Math.ceil(total/PANEL_PAGE_SIZE))));
     if (hasNext) parts.push(button(index+1, tr("下一页")));
   }
   const selected = deck ? state.selected_page : state.selected_history_page;
@@ -3211,7 +3213,26 @@ function isDashboardState(value: unknown): value is DashboardState {
           && (change.move_path === undefined || typeof change.move_path === 'string')))))));
 }
 
+// Tool results restored by the host can predate the filtered pager. Project them
+// locally as well, without changing saved routes or relabelling historical work.
+function panelState(data: DashboardState): DashboardState {
+  if (!codexOnly || data.changed === false) return data;
+  const visible = (key: RowKey) => key[0] !== 'dsh';
+  const sessions = data.sessions?.filter(s => s.executor !== 'dsh' && s.direction !== 'ag_to_dsh'
+    && !s.turns.some(t => t.executor === 'dsh'));
+  return {...data, sessions,
+    executors: data.executors && {codex: data.executors.codex, dsh: {available:false}},
+    route_executor: data.route_executor === 'dsh' ? null : data.route_executor,
+    dsh_inspection: undefined, dsh_defaults: undefined,
+    pending_questions: data.pending_questions?.filter(q => q.executor !== 'dsh'),
+    history_keys: data.history_keys?.filter(visible), deck_keys: data.deck_keys?.filter(visible),
+    running_target: data.running_target && visible(data.running_target.key) ? data.running_target : undefined,
+    selected_key: data.selected_key && visible(data.selected_key) ? data.selected_key : undefined,
+  };
+}
+
 function applyIncoming(next: DashboardState, preserveSelection = false): void {
+  next = panelState(next);
   if (upgradeConversation && next.conversation_id === upgradeConversation) {
     const pending = next.pending_choice;
     if (pending && !pending.followup_mode) pending.followup_mode = upgradeMethods.get(pending.dispatch_id);
@@ -3766,8 +3787,9 @@ async function pollNow(afterSync?: () => void): Promise<void> {
     let data: unknown;
     if (isWebMode) {
       const params = new URLSearchParams({last_fingerprint: lastFingerprint, query: searchQuery,
-        session_id: requestedSession, dispatch_id: focusDispatch, limit:allHistory ? '15' : '50',
+        session_id: requestedSession, dispatch_id: focusDispatch, limit: String(PANEL_PAGE_SIZE),
         page:String(historyPage), scope:allHistory ? 'all' : 'current'});
+      if (codexOnly) params.set('codex_only', '1');
       if (selectedKey) params.set('preview', '1');
       if (state.supports_task_paging) {
         params.set('deck_page', String(deckPage));
@@ -3790,7 +3812,8 @@ async function pollNow(afterSync?: () => void): Promise<void> {
           ...(hostConversation && hostCatalogCwd ? {cwd: hostCatalogCwd} : {}),
           ...(state.supports_history_previews && selectedKey ? {preview_history:true} : {}),
           last_fingerprint: check ? '' : lastFingerprint, all_history: allHistory, query: searchQuery, refresh_executors: sentRefresh,
-          limit: allHistory ? 15 : 50, include_conversation_tasks: true,
+          limit: PANEL_PAGE_SIZE, include_conversation_tasks: true,
+          ...(codexOnly ? {codex_only:true} : {}),
           ...(state.supports_session_detail ? {history_page:historyPage} : {}),
           ...(state.supports_task_paging ? {deck_page:deckPage, ...paging} : {}),
           ...(browseOwner && allHistory && state.supports_session_detail ? {browse_owner:browseOwner} : {}),
@@ -4040,12 +4063,13 @@ function settingsFor(executor: Executor, useGlobal = false) {
       const dg = state.global_defaults.dsh;
       return {policy: dg.policy, model: dg.model, effort: dg.effort, allow_subagents: dg.allow_subagents ?? true, managed: false, requested: null};
     }
-    return {policy: g.policy, model: g.model, effort: g.effort, allow_subagents: true, managed: !!state.model_policy_managed, requested: null};
+    return {policy: g.policy, model: hiddenProvider(g.model || '') ? null : g.model, effort: g.effort, allow_subagents: true, managed: !!state.model_policy_managed, requested: null};
   }
   if (executor === 'dsh') return {policy: state.dsh_model_policy, model: state.default_dsh_model,
     effort: state.next_dsh_effort, allow_subagents: state.dsh_allow_subagents ?? true, managed: false, requested: null};
   const requested = state.pending_choice?.requested_codex_model;
-  return {policy: state.codex_model_policy, model: requested || state.default_codex_model,
+  const model = requested || state.default_codex_model;
+  return {policy: state.codex_model_policy, model: hiddenProvider(model || '') ? null : model,
     effort: requested ? state.pending_choice?.effort : state.next_codex_effort,
     allow_subagents: true, managed: !!state.model_policy_managed, requested};
 }
@@ -4246,8 +4270,9 @@ async function loadModelOptions(dialog: HTMLDialogElement): Promise<void> {
     if (!current()) return;
     const catalog = reply?.structuredContent as {models?: unknown; unlistedConfiguredModel?: unknown} | undefined;
     const models = demoMode ? demoCatalog[dialogModelExecutor] : catalog?.models;
-    const rows = Array.isArray(models) ? models.filter((row): row is CatalogModel => typeof row?.model === 'string' && !!row.model) : [];
-    if (!reply?.isError && dialogModelExecutor === 'codex' && typeof catalog?.unlistedConfiguredModel === 'string') {
+    const rows = Array.isArray(models) ? models.filter((row): row is CatalogModel => typeof row?.model === 'string' && !!row.model
+      && !hiddenProvider(row.model + ' ' + (row.displayName || ''))) : [];
+    if (!reply?.isError && dialogModelExecutor === 'codex' && typeof catalog?.unlistedConfiguredModel === 'string' && !hiddenProvider(catalog.unlistedConfiguredModel)) {
       unlistedConfiguredModel = catalog.unlistedConfiguredModel;
       syncEffortOptions();
     }
@@ -4627,7 +4652,8 @@ function syncDefaultsDialog(): void {
       btn.disabled = choiceBusy || locked;
     }
     const notes = [policy === 'on-demand'
-      ? tr("反重力直接处理常规任务。只有你明确要求 Codex 或 DSH 执行时才派单。")
+      ? codexOnly ? (language === 'en' ? 'Only dispatch when you explicitly ask for Codex.' : '仅在你明确要求 Codex 执行时派单。')
+        : tr("反重力直接处理常规任务。只有你明确要求 Codex 或 DSH 执行时才派单。")
       : tr("反重力会主动将编程、测试和评审等任务派给执行器。")];
     if (g.has_personal_rule) notes.push(tr("已启用的 AGENTS.local.md 个人派单规则优先。"));
     if (policy !== g.dispatch_policy) notes.push(tr("保存后请重新加载 Monitor，再新建对话。"));
@@ -4680,7 +4706,7 @@ function syncDefaultsDialog(): void {
   };
   const cs = document.getElementById('defaults-codex-summary');
   if (cs) cs.textContent = formatSummary('codex');
-  const ds = document.getElementById('defaults-dsh-summary');
+  const ds = !codexOnly && document.getElementById('defaults-dsh-summary');
   if (ds) ds.textContent = formatSummary('dsh') + ' · '+(settingsFor('dsh',true).allow_subagents ? (language==='en'?'Subagents on':'允许子代理') : (language==='en'?'Subagents off':'禁用子代理'));
   const opt = state.dsh_defaults;
   const workspace = document.getElementById('defaults-workspace-summary')!;
@@ -5093,7 +5119,7 @@ function openNativeSessions() {
   const recipient=form.querySelector<HTMLElement>('[data-recipient]')!;
   const info=form.querySelector<HTMLElement>('[data-session-info]')!;
   const activity=form.querySelector<HTMLElement>('[data-warning]')!;
-  engine.value=selected?.executor || state.route_executor || 'dsh';
+  engine.value=codexOnly ? 'codex' : selected?.executor || state.route_executor || 'dsh';
   type Native = RouteTarget & {session_id:string;title?:string;prompt?:string;warning?:string;cwd:string};
   const sessions=new Map<string,Native>();
   let next:number|null=null, epoch=0, busy=false, loading=false;
@@ -6162,6 +6188,7 @@ function bindHost(host: App): void {
 }
 
 async function boot(): Promise<void> {
+  state = panelState(state);
   const params = new URLSearchParams(location.search);
   demoMode = params.get('demo') === '1';
   wireLanguage();
@@ -6272,13 +6299,13 @@ async function boot(): Promise<void> {
     };
     const locale = params.get('lang');
     const demoLanguage = locale === 'en' ? 'en' : 'zh-CN';
-    const sessions = [demo1, demo2];
+    const sessions = codexOnly ? [demo1] : [demo1, demo2];
     state = {
       conversation_id: context.conversation_id,
       followup_mode: context.followup_mode,
       workspace_mode: 'worktree',
       route_executor: 'codex',
-      executors: { codex: { available: true, label: 'Codex' }, dsh: { available: true, label: 'DSH' } },
+      executors: { codex: { available: true, label: 'Codex' }, dsh: { available: !codexOnly, label: 'DSH' } },
       configured_fast: false,
       next_codex_speed: 'fast',
       codex_model_policy: 'allow_override',
@@ -6301,6 +6328,9 @@ async function boot(): Promise<void> {
     applyTheme(params.get('theme') === 'dark' ? 'dark' : 'light');
     setLiveBadge(true, '演示模式');
     render();
+    if (codexOnly) document.addEventListener('DOMContentLoaded', () => {
+      document.dispatchEvent(new CustomEvent('agx-demo-ready', {detail: state}));
+    }, {once:true});
     return;
   }
   render();

@@ -17,7 +17,7 @@ import event_followup as events
 import routing
 from scripts import conversation
 
-SERVER = 'antigravity-codex-monitor_monitor'
+SERVER = 'agx-monitor_monitor'
 
 
 class ProjectMessages(unittest.TestCase):

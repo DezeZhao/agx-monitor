@@ -1,4 +1,4 @@
-import { panelIcon } from './panel-views';
+import { codexOnly, panelIcon } from './panel-views';
 import { bindPicker, bindSegments, type PickerOption } from './picker';
 import { tr, language } from './language';
 
@@ -673,7 +673,7 @@ export function wireTaskTools({ current, find, escape: esc, save, call }: Props)
       <p>${tr('包含本对话中共用此 Session ID 的全部派单和续派。')}</p>` : ''}
     <div class="pv-includes">
       ${session ? '' : `<div>${panelIcon('chat')}<span>${tr('当前主聊天')}</span>${panelIcon('check')}</div>`}
-      <div>${panelIcon('tasks')}<span>${tr('全部派单与续派')}<small>${session ? 'Session ID' : 'Codex · DSH'}</small></span>${panelIcon('check')}</div>
+      <div>${panelIcon('tasks')}<span>${tr('全部派单与续派')}<small>${session ? 'Session ID' : codexOnly ? 'Codex' : 'Codex · DSH'}</small></span>${panelIcon('check')}</div>
       <label class="tools-check"><input type="checkbox" role="switch" id="include-native"><span title="${tr('按执行轮次提取')}">${tr('附带原生日志')}</span></label>
     </div>
     <p class="pv-note">${panelIcon('info')}${tr('即使不附带原生日志，ZIP 也可能含有代码、路径和密钥。分享前请检查。')}</p>

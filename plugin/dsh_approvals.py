@@ -582,7 +582,8 @@ def tool_arguments(call):
     name, args = call.get("name"),call["args"]
     if name == "call_mcp_tool":
         if (str(args.get("ToolName","")).strip('"')!=TOOL or
-                str(args.get("ServerName","")).strip('"').replace('_','-') not in ('codex-monitor','antigravity-codex-monitor','antigravity-codex-monitor-monitor')):
+                str(args.get("ServerName","")).strip('"').replace('_','-') not in (
+                    'agx-monitor','agx-monitor-monitor','codex-monitor','antigravity-codex-monitor','antigravity-codex-monitor-monitor')):
             return None
         args = args.get("Arguments")
         if isinstance(args,str):
@@ -593,7 +594,8 @@ def tool_arguments(call):
                 return None
         # A lazy call already contains typed fields. Preserve quoted reasons verbatim.
         return args if isinstance(args, dict) else None
-    elif name not in (TOOL,'mcp_codex_monitor_'+TOOL,'mcp_antigravity_codex_monitor_'+TOOL,'mcp_antigravity-codex-monitor_monitor_'+TOOL):
+    elif name not in (TOOL,'mcp_agx-monitor_monitor_'+TOOL,'mcp_agx_monitor_'+TOOL,
+                       'mcp_codex_monitor_'+TOOL,'mcp_antigravity_codex_monitor_'+TOOL,'mcp_antigravity-codex-monitor_monitor_'+TOOL):
         return None
     else:
         if isinstance(args.get("toolSummary"), str):
