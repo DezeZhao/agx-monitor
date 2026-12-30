@@ -769,6 +769,50 @@ class MonitorTests(unittest.TestCase):
             self.assertEqual((receipt['executor'], receipt['status']), ('dsh', 'running'))
             worker.assert_called_once()
 
+    def test_ask_preflight_stages_only_a_panel_choice_and_never_auto_launches(self):
+        server = self.load_server()
+        spec = dict(conversation_id="ask-test", dispatch_id="ask-job", prompt="Review",
+                    mode="read-only", followup_mode="timer")
+        with patch.object(server.routing, "executable", return_value="available"), \
+             patch.object(server.routing, "discover_executable", return_value=None), \
+             patch.object(subprocess, "Popen") as worker:
+            worker.return_value.pid = os.getpid()
+            server.save_global_defaults(default_executor="ask")
+            result = server.set_monitor_executor("dsh", "ask-test")
+            self.assertFalse(getattr(result, "isError", False), result.content[0].text)
+            self.assertEqual(result.structuredContent["result_kind"], "first_choice_required")
+            self.assertFalse(result.structuredContent["route_executor"])
+            self.assertIsNone(result.structuredContent["pending_choice"])
+            self.assertIn("open_codex_monitor", result.content[0].text)
+            # Losing the requested executor between the two calls must not
+            # redirect the submission to the only remaining executor.
+            with patch.object(server.routing, "executable", side_effect=lambda key: key == "codex"):
+                self.assertTrue(server.open_codex_monitor(**spec).isError)
+            for _ in range(2):
+                result = server.open_codex_monitor(**spec)
+                self.assertEqual(result.structuredContent["dispatch_receipt"]["status"], "pending")
+            self.assertTrue(server.set_monitor_executor("codex", "ask-test").isError)
+            worker.assert_not_called()
+            server.routing.choose("ask-test", "dsh", "ask-job")
+            worker.assert_called_once()
+            with server.routing.connection() as db:
+                self.assertIsNone(server.routing.executor_request(db, "ask-test"))
+                self.assertEqual(server.routing.saved_executor(db, "ask-test"), "dsh")
+
+    def test_missing_explicit_executor_in_ask_cannot_fall_back_to_only_available(self):
+        server = self.load_server()
+        with patch.object(server.routing, "executable", side_effect=lambda key: key == "codex"), \
+             patch.object(server.routing, "discover_executable", return_value=None), \
+             patch.object(subprocess, "Popen") as worker:
+            worker.return_value.pid = os.getpid()
+            server.save_global_defaults(default_executor="ask")
+            self.assertTrue(server.set_monitor_executor("dsh", "ask-missing").isError)
+            result = server.open_codex_monitor(conversation_id="ask-missing", dispatch_id="ask-lost",
+                        mode="read-only", prompt="Review", followup_mode="timer")
+            worker.assert_not_called()
+            self.assertTrue(result.isError)
+            self.assertIsNone(server.routing.context_state("ask-missing")["pending_choice"])
+
     def test_dispatch_receipt_after_panel_switch_and_replay(self):
         import dispatch_workspace
         server = self.load_server()
@@ -836,13 +880,19 @@ class MonitorTests(unittest.TestCase):
                         {'type': 'global', 'title': 'antigravity-codex-monitor'},
                     ]},
                 })
+                self.assertEqual([name for name, (_, _, spec) in server.mcp.tools.items()
+                                  if spec and ('com.google.antigravity/ui' in spec
+                                               or spec.get('ui', {}).get('resourceUri') == app_uri)],
+                                 ['open_codex_monitor'])
+                self.assertEqual(server.mcp.tools['open_codex_monitor_batch'][2],
+                                 {'ui': {'visibility': ['model', 'app']}})
                 title, description, meta = server.mcp.tools['get_codex_state']
                 self.assertEqual(title, 'Poll Codex State')
                 self.assertTrue(description)
                 self.assertEqual(meta, {'ui': {'visibility': ['app']}})
                 for name in ("list_dsh_workspaces", "manage_dsh_workspace"):
                     self.assertEqual(server.mcp.tools[name][2]["ui"]["visibility"], ["model", "app"])
-                for name in ("list_codex_sessions", "list_dsh_sessions", "read_dsh_session"):
+                for name in ("list_codex_sessions", "list_dsh_sessions", "read_session"):
                     self.assertIn(name, server.mcp.tools)
                 for name in ("export_monitor_logs","configure_dsh_project","copy_dsh_project_memory","control_dsh_goal","save_new_chat_models", "save_global_defaults", "save_workspace_mode", "save_dsh_model_settings", "save_codex_model_settings", "set_codex_model_policy", "set_default_codex_model", "set_next_codex_effort", "cancel_pending_dispatch", "get_monitor_text", "compact_codex_context","compact_dsh_context","approve_dsh_action"):
                     self.assertEqual(server.mcp.tools[name][2], {"ui": {"visibility": ["app"]}})
@@ -852,15 +902,24 @@ class MonitorTests(unittest.TestCase):
                     'Codex Monitor UI', 'text/html;profile=mcp-app', {'ui': {'prefersBorder': False}},
                 ))
 
+    def test_panel_workspace_writes_opt_in_roundtrip(self):
+        server = self.load_server()
+        for value in (True, False):
+            result = server.save_workspace_mode("room", "worktree", parallel_writes=value)
+            self.assertNotIn("error", result.structuredContent)
+            self.assertIs(result.structuredContent["workspace_location"]["parallel_writes"], value)
+            self.assertFalse(server.routing.context_state("other")["workspace_location"]["parallel_writes"])
+
     def test_mcp_tool_input_schema_metadata(self):
         server = load('monitor_server_schema', ROOT/'plugin/server.py')
         tools = asyncio.run(server.mcp.list_tools())
-        self.assertEqual(len(tools), 47)
+        self.assertEqual(len(tools), 49)
         control = next(t for t in tools if t.name=="control_dsh_watch")
         self.assertEqual(control.model_dump(by_alias=True)["_meta"]["ui"]["visibility"],["app"])
         by_name = {t.name: t.model_dump(by_alias=True)["inputSchema"]["properties"] for t in tools}
         self.assertNotIn("organize_dsh_history", by_name)
         self.assertNotIn("regroup_history", by_name["save_global_defaults"])
+        self.assertIn("parallel_writes", by_name["save_workspace_mode"])
         for field in ("bundle", "local_files"):
             self.assertIs(by_name["copy_dsh_project_memory"][field]["default"], True)
         for tool in tools:
@@ -889,7 +948,9 @@ class MonitorTests(unittest.TestCase):
             self.assertTrue(did.isascii())
             self.assertEqual(result["dispatch_receipt"]["dispatch_id"], did)
             self.assertEqual(result["followup_artifact"], server.receipt_filename(did))
-            child, = [t for s in result["sessions"] for t in s["turns"] if t.get("dispatch_id") == did]
+            self.assertNotIn("sessions",result)
+            page = server.get_codex_state(conversation_id="chat",dispatch_id=did,history_page=0).structuredContent
+            child, = [t for s in page["sessions"] for t in s["turns"] if t.get("dispatch_id") == did]
             self.assertEqual((child["parent_dispatch_id"], child["origin"], child["can_continue"]), ("parent", "agent", False))
 
     def test_bound_default_settings_return_the_full_panel_and_preserve_chat_scope(self):
@@ -1453,10 +1514,15 @@ if sys.argv[1] != 'child':
                                      (['--enable-http'], {}, True), ([], {'CODEX_MONITOR_ENABLE_HTTP':'1'}, True)):
             with self.subTest(flags=flags, env=env):
                 calls = []
+                # This test runs __main__ four times in one interpreter. Observe
+                # startup without leaving a permanent poller on later test homes.
+                recovery_started = threading.Event()
                 with patch.dict(sys.modules, self.server_modules(calls)), patch.dict(os.environ, env, clear=True), \
                         patch.object(sys, 'argv', [str(path), *flags]), \
+                        patch('batch_dispatch.supervise', recovery_started.set), \
                         patch.object(self.dashboard, 'ThreadingHTTPServer', side_effect=OSError) as http:
                     runpy.run_path(str(path), run_name='__main__')
+                self.assertTrue(recovery_started.wait(2))
                 self.assertEqual(http.called, expected)
                 self.assertEqual(calls, ['mcp'])
 
@@ -1498,11 +1564,11 @@ if sys.argv[1] != 'child':
             installer.install(args)
             self.assertEqual(json.loads((target/'mcp_config.json').read_text(encoding='utf-8')), config)
             fake = self.path/'fake.py'
-            panel_names = ["monitor_goal_history","monitor_subagents","control_dsh_watch","control_dsh_approvals","export_monitor_logs","configure_dsh_project","copy_dsh_project_memory","control_dsh_goal","save_new_chat_models", "save_global_defaults", "save_workspace_mode", "save_dsh_model_settings", "save_codex_model_settings", "set_codex_model_policy", "set_default_codex_model", "set_next_codex_effort", "cancel_pending_dispatch", "get_monitor_text", "manage_codex_cli_update", "compact_codex_context","compact_dsh_context","approve_dsh_action"]
-            tools = [{"name": name} for name in ("notify_conversation","respond_to_dsh_delegation","open_codex_monitor", "get_codex_state", "get_dispatch_status", "get_monitor_events",
+            panel_names = ["control_session_access","monitor_goal_history","monitor_subagents","control_dsh_watch","control_dsh_approvals","export_monitor_logs","configure_dsh_project","copy_dsh_project_memory","control_dsh_goal","save_new_chat_models", "save_global_defaults", "save_workspace_mode", "save_dsh_model_settings", "save_codex_model_settings", "set_codex_model_policy", "set_default_codex_model", "set_next_codex_effort", "cancel_pending_dispatch", "get_monitor_text", "manage_codex_cli_update", "compact_codex_context","compact_dsh_context","approve_dsh_action"]
+            tools = [{"name": name} for name in ("notify_conversation","respond_to_dsh_delegation","open_codex_monitor","open_codex_monitor_batch", "get_codex_state", "get_dispatch_status", "get_monitor_events",
                      "cancel_monitor_dispatch", "delete_monitor_chat", "check_monitor_update", "install_monitor_update",
                      "dismiss_monitor_upgrade", "confirm_monitor_dispatch", "continue_monitor_dispatch", "steer_monitor_dispatch",
-                     "list_codex_sessions", "list_dsh_sessions", "read_dsh_session", "list_dsh_workspaces", "manage_dsh_workspace",
+                     "list_codex_sessions", "list_dsh_sessions", "read_session", "list_dsh_workspaces", "manage_dsh_workspace",
                      "reply_to_monitor_question", "set_monitor_executor", "set_codex_dispatch_speed", "list_dsh_models", "list_codex_models")]
             panel_names.extend(t["name"] for t in tools if t["name"] not in installer.MODEL_TOOLS)
             tools = [t for t in tools if t["name"] in installer.MODEL_TOOLS]
@@ -1981,6 +2047,7 @@ const syntax = require('esbuild').buildSync({entryPoints:['highlighting.ts'], bu
   format:'iife', globalName:'syntax', write:false}).outputFiles[0].text;
 const feed = {querySelectorAll: () => []};
 const context = {
+  pageFailed: false,
   bindChildren() {},
   window: {matchMedia: () => ({matches:true})},
   document: { getElementById: (id) => id === 'chat-feed' ? feed : null, querySelectorAll: () => [] },
@@ -2189,18 +2256,21 @@ function fixture({ web = false, search = '', controls = false } = {}) {
     for (const key of ['codex','dsh']) {
       picks.push({dataset: {routePick:key}, setAttribute() {}}, {dataset:{pick:key}, setAttribute() {}});
     }
-    for (const id of ['model-title','model-entry-brand','choice-model','model-settings-btn','model-entry-value','model-entry-effort','model-preset','model-managed',
+    for (const id of ['model-scope','model-back','model-title','model-entry-brand','choice-model','model-settings-btn','model-entry-value','model-entry-effort','model-preset','model-managed',
                       'model-policy','model-status','model-id','model-picker','model-picker-btn','model-preset-label',
                       'model-picker-value','model-manual','model-manual-toggle','catalog-status',
                       'model-options','model-settings','model-settings-body','model-confirm']) nodes[id] = element();
     policyButtons.push(...['inherit_only','allow_override'].map(modelPolicy => Object.assign(element(), {dataset:{modelPolicy}})));
     Object.assign(nodes['model-settings'], {
       showModal(){this.open=true}, close(){this.open=false;this.events.close()},
+      querySelector(selector){return selector==='.pv-back' ? nodes['model-back'] : null},
+      toggleAttribute(name,force){if(force)this.attrs[name]='';else delete this.attrs[name];return force},
       querySelectorAll(){return policyButtons},
     });
     nodes.fast = {setAttribute(k,v) { this[k]=v; }, getAttribute(k) { return this[k]; }};
   }
   const bridge = { connect: async () => {}, close: async () => {}, getHostContext: () => ({}), callServerTool: (args) => new Promise((resolve) => requests.push({ args, resolve })) };
+  for (const id of ['tools-dialog','tools-tabs','menu-tools','tools-close','tools-recover','tools-back']) nodes[id] = element();
   for (const id of ['release-update','release-message','release-toast','release-action','major-upgrade','major-title','major-message','major-dismiss','check-update-btn','menu-check-update']) nodes[id] = {};
   for (const id of ['release-current','release-title','release-link','release-empty','release-major','release-later','release-install','cli-skip']) nodes[id] = {};
   nodes['release-dialog'] = {open:false, showModal() { this.open = true; }, close() { this.open = false; }};

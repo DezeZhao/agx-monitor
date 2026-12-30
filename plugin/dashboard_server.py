@@ -3,7 +3,7 @@ if __name__ == "__main__":
     import runpy
     runpy.run_path(str(Path(__file__).resolve().with_name("monitor_source.py")))["use_source"]()
 
-from monitor_language import active_language, localize, preferred_language, save_language
+from monitor_language import active_language, localize, preferred_language, save_language, use_language
 import conversation_delete
 import manual_compaction
 import codex_context
@@ -32,7 +32,7 @@ import socket
 import sqlite3
 import threading
 import time
-from concurrent.futures import Future
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from functools import cache, lru_cache
@@ -161,9 +161,21 @@ def existing_rollout(path):
 
 
 def rollout_files(directory):
-    for path in directory.glob("rollout-*.jsonl*"):
-        if path.suffix == ".jsonl" or (path.name.endswith(".jsonl.zst") and not path.with_suffix("").is_file()):
-            yield path
+    # DirEntry already carries size and write time on Windows. A compressed
+    # shadow must not count twice while the original file still exists.
+    try:
+        with os.scandir(directory) as entries:
+            files = {e.name: e for e in entries if e.name.startswith("rollout-")
+                     and e.name.endswith((".jsonl", ".jsonl.zst"))}
+    except OSError:
+        return
+    for name, entry in files.items():
+        if name.endswith(".zst") and name[:-4] in files:
+            continue
+        try:
+            yield directory / name, entry.stat()
+        except OSError:
+            continue
 
 
 def open_rollout(path, *, binary=False):
@@ -231,6 +243,11 @@ _QUOTA_SCAN_INTERVAL_SEC = 20.0
 _QUOTA_CANDIDATE_LIMIT = 32
 _QUOTA_HOT_PATH_LIMIT = 16
 _QUOTA_CHECKPOINT_BYTES = 128
+# Only event_msg/token_count carries rate limits. Match complete native type
+# fields at the start, never a nested string. Other layouts take the usual path.
+_QUOTA_NOOP = re.compile(
+    rb'^\{"timestamp":"[^"\\]{1,48}",(?:"ordinal":\d+,)?"type":(?:'
+    rb'"(?!event_msg")[a-z_]+"|"event_msg","payload":\{"type":"(?!token_count")[a-z_]+")')
 _QUOTA_STATE = {
     "root": None, "scanned_at": None, "scan": None,
     "quota": None, "source_path": None, "source_stamp": None,
@@ -264,6 +281,19 @@ def _read_rollout_quota(path, stamp, root):
         if cached is not None and cached.stamp == stamp:
             _QUOTA_FILE_CACHE.move_to_end(key)
             return cached.quota
+    # Reading the summary already visited all token_count records. Reuse
+    # that exact generation of a compressed log instead of decompressing it
+    # again on the first global poll. Active plain files need append offsets.
+    if path.name.endswith(".jsonl.zst"):
+        with _rollout_cache_lock:
+            entry = _rollout_cache.get((path, True, active_language()))
+        if entry and entry.stamp[:2] == stamp:
+            quota = json.loads(entry.data)[1]
+            with _QUOTA_LOCK:
+                if root != _quota_root() or run_models.signature(path) != stamp:
+                    return None
+                _store_quota_file(key, _QuotaFile(stamp, quota, None, None, None))
+            return quota
     quota = identity = offset = checkpoint = None
     try:
         with open_rollout(path, binary=True) as stream:
@@ -286,6 +316,8 @@ def _read_rollout_quota(path, stamp, root):
                 complete = line.endswith(b"\n")
                 if offset is not None and complete:
                     offset += len(line)
+                if len(line) > 1024 and _QUOTA_NOOP.match(line):
+                    continue
                 if b'"token_count"' not in line or b'"rate_limits"' not in line:
                     continue
                 try:
@@ -310,11 +342,16 @@ def _read_rollout_quota(path, stamp, root):
     with _QUOTA_LOCK:
         if root != _quota_root() or run_models.signature(path) != stamp:
             return None
-        _QUOTA_FILE_CACHE[key] = _QuotaFile(stamp, quota, identity, offset, checkpoint)
-        _QUOTA_FILE_CACHE.move_to_end(key)
-        while len(_QUOTA_FILE_CACHE) > _QUOTA_FILE_CACHE_MAX:
-            _QUOTA_FILE_CACHE.popitem(last=False)
+        _store_quota_file(key, _QuotaFile(stamp, quota, identity, offset, checkpoint))
     return quota
+
+
+def _store_quota_file(key, entry):
+    # Caller holds _QUOTA_LOCK and has rechecked both the root and file stamp.
+    _QUOTA_FILE_CACHE[key] = entry
+    _QUOTA_FILE_CACHE.move_to_end(key)
+    while len(_QUOTA_FILE_CACHE) > _QUOTA_FILE_CACHE_MAX:
+        _QUOTA_FILE_CACHE.popitem(last=False)
 
 
 def _commit_quota(quota, path, stamp):
@@ -457,11 +494,60 @@ def read_session_header(path):
         return _session_header(path, stamp)
 
 
-@lru_cache(maxsize=512)
+# On a cold read the wait for hundreds of independent file opens dominates
+# decoding. Share one bounded pool across HTTP, MCP and panel discovery. Only
+# the file header is read in workers. Ownership and ordering stay on the caller.
+_header_pool = ThreadPoolExecutor(max_workers=16, thread_name_prefix="monitor-header")
+_header_lock = threading.Lock()
+_header_cache = OrderedDict()
+
+
+def _with_headers(records):
+    """Resolve (record, path, stamp) in input order, including missing files."""
+    stream = iter(records)
+    while batch := list(islice(stream, 128)):
+        pending = []
+        inline = []
+        with _header_lock:
+            for row, path, stamp in batch:
+                if stamp is None:
+                    pending.append(None)
+                    continue
+                key = (path, stamp)
+                future = _header_cache.get(key)
+                if future is None:
+                    # A concurrent scan of the same generation joins this read.
+                    # Keep a single-file lookup independent of the worker queue.
+                    if len(batch) > 1:
+                        try:
+                            future = _header_pool.submit(_read_header, path, stamp)
+                        except RuntimeError:
+                            pass  # Thread startup unavailable during shutdown.
+                    if future is None:
+                        future = Future()
+                        inline.append((future, path, stamp))
+                    _header_cache[key] = future
+                    if len(_header_cache) > 4096:
+                        _header_cache.popitem(last=False)
+                else:
+                    _header_cache.move_to_end(key)
+                pending.append(future)
+        # No file I/O or waits while holding the cache lock. Resolve all
+        # inline work before yielding, even if the consumer stops early.
+        for future, path, stamp in inline:
+            future.set_result(_read_header(path, stamp))
+        for (row, path, stamp), future in zip(batch, pending):
+            yield row, path, stamp, future.result() if future is not None else None
+
+
 def _session_header(path, stamp):
+    return next(_with_headers([(None, path, stamp)]))[3]
+
+
+def _read_header(path, stamp):
     try:
-        with open_rollout(path) as f:
-            line = f.readline()
+        with open_rollout(path, binary=True) as f:
+            line = f.readline().decode("utf-8", errors="replace")
         if not line:
             return None
         obj = json.loads(line)
@@ -508,7 +594,7 @@ def collect_exec_threads(limit=30, include_session_ids=(), scan_sessions=True, *
 
 
 def _collect_exec_threads(limit, include_session_ids, scan_sessions=True, *, db_lookahead=0, focus_session_id="", owned=None,
-                          retry=True):
+                          retry=True, versions=None, catalog=False):
     if owned is None:
         launches = routing.native_launches("", "", limit)
         for sid in include_session_ids:
@@ -533,29 +619,35 @@ def _collect_exec_threads(limit, include_session_ids, scan_sessions=True, *, db_
                     omitted_ms = to_epoch_ms(rows.pop()[4])
                     # SQLite's updated_at is stored in whole seconds.
                     latest_omitted_ms = omitted_ms + 999 if omitted_ms is not None else float("inf")
+                # For explicit IDs use the primary key. Unary + keeps SQLite
+                # from scanning every thread of a given source for each batch.
                 if include_session_ids:
                     ids = tuple(include_session_ids)
                     for start in range(0, len(ids), 500):
                         batch = ids[start:start + 500]
                         placeholders = ",".join("?" for _ in batch)
-                        rows += con.execute(query + f" WHERE source = 'exec' AND id IN ({placeholders})", batch).fetchall()
+                        rows += con.execute(query + f" WHERE +source = 'exec' AND id IN ({placeholders})", batch).fetchall()
                 # The global query stays exec-only. Query a desktop thread only by its owned ID.
                 ids = tuple(owned)
                 for start in range(0, len(ids), 500):
                     batch = ids[start:start+500]
                     placeholders = ",".join("?" for _ in batch)
-                    rows += con.execute(query + f" WHERE source = 'vscode' AND id IN ({placeholders})", batch).fetchall()
-            for r in rows:
-                rp = str(existing_rollout(pathlib.Path(clean_path(r[1])))) if r[1] else ""
-                hdr = None
-                if rp:
-                    hdr = read_session_header(pathlib.Path(rp))
+                    rows += con.execute(query + f" WHERE +source = 'vscode' AND id IN ({placeholders})", batch).fetchall()
+            def indexed_files():
+                for row in rows:
+                    path = existing_rollout(pathlib.Path(clean_path(row[1]))) if row[1] else None
+                    yield row, path, run_models.signature(path) if path else None
+
+            for r, path, stamp, hdr in _with_headers(indexed_files()):
+                rp = str(path) if path else ""
+                if path:
                     if hdr and (hdr["session_id"] != r[0] or
                                 not (hdr["source"] == "exec" or r[0] in owned and hdr["source"] == "vscode")):
                         continue
                     if (r[0] in owned or r[8] == "vscode") and not hdr:
                         continue
-                stamp = run_models.signature(pathlib.Path(rp)) if rp else None
+                if versions is not None:
+                    versions[r[0]] = stamp
                 mtime = stamp[1] / 1e9 if stamp else (r[4] or 0)
                 by_sid[r[0]] = {
                     "session_id": r[0],
@@ -573,10 +665,12 @@ def _collect_exec_threads(limit, include_session_ids, scan_sessions=True, *, db_
             if retry and str(exc) in ("disk I/O error", "database is locked"):
                 time.sleep(.04)
                 return _collect_exec_threads(limit, include_session_ids, scan_sessions, db_lookahead=db_lookahead,
-                                             focus_session_id=focus_session_id, owned=owned, retry=False)
+                                             focus_session_id=focus_session_id, owned=owned, retry=False,
+                                             versions=versions, catalog=catalog)
             if "no such table" not in str(exc) and "no such column" not in str(exc):
                 raise
 
+    pending = _preload_archives(by_sid, versions) if catalog and versions else ()
     # Scan recent sessions alongside the database; scan all dates when it is absent.
     now = datetime.now()
     if not scan_sessions:
@@ -593,30 +687,36 @@ def _collect_exec_threads(limit, include_session_ids, scan_sessions=True, *, db_
             if path:
                 hdr = read_session_header(path)
                 if hdr and hdr["session_id"] == sid:
-                    yield path
+                    yield path, None
         if not scan_sessions:
             for sid in sorted(include_session_ids - by_sid.keys() - owned.keys()):
                 match = find_unindexed_rollout(SESSIONS_DIR, sid, int(time.monotonic() // 30))
                 if match:
-                    yield match
+                    yield match, None
         for directory in day_dirs:
             yield from rollout_files(directory)
         if focus_session_id and focus_session_id not in by_sid and state_db.is_file() and limit >= 0:
             match = find_unindexed_rollout(SESSIONS_DIR, focus_session_id, int(time.monotonic() // 30))
             if match is not None:
-                yield existing_rollout(match)
+                yield existing_rollout(match), None
 
-    for fp in discovered_files():
-        try:
-            st = fp.stat()
-        except OSError:
-            continue
-        hdr = read_session_header(fp)
+    def scanned_files():
+        for fp, st in discovered_files():
+            try:
+                st = st or fp.stat()
+            except OSError:
+                continue
+            yield st, fp, (st.st_size, st.st_mtime_ns)
+
+    for st, fp, stamp, hdr in _with_headers(scanned_files()):
         if not hdr or not (hdr["source"] == "exec" or hdr["source"] == "vscode" and hdr["session_id"] in owned):
             continue
         sid = hdr["session_id"]
         if not sid:
             continue
+        if versions is not None and (sid not in by_sid or not by_sid[sid]["rollout_path"]
+                                     or by_sid[sid]["rollout_path"] == str(fp)):
+            versions[sid] = stamp
         if sid in by_sid:
             by_sid[sid]["updated_at"] = max(by_sid[sid]["updated_at"], st.st_mtime)
             if not by_sid[sid]["rollout_path"]:
@@ -634,6 +734,8 @@ def _collect_exec_threads(limit, include_session_ids, scan_sessions=True, *, db_
                 "tokens_used": 0,
             }
 
+    for future in pending:
+        future.result()
     ordered = sorted(by_sid.values(), key=lambda x: float(x.get("updated_at") or 0), reverse=True)
     if limit < 0:
         return ordered, latest_omitted_ms
@@ -689,15 +791,29 @@ def format_cmd(item):
     return str(cmd or "")
 
 
+_SUMMARY_RECORD = re.compile(
+    rb'"(?:turn_context|task_started|task_complete|turn_aborted|thread_settings_applied|'
+    rb'UserMessage|AgentMessage|session_meta|user_message|agent_message|message|token_count|'
+    rb'compacted|context_compacted|ContextCompaction|contextCompaction)"')
+
+# The native writer places the record discriminator before the potentially
+# large body. Only skip envelopes whose payload cannot change a turn summary.
+# Different field order, legacy records and non-canonical JSON use the
+# existing general filter. Avoid matching a quoted fragment inside a message.
+_SUMMARY_NOOP = re.compile(
+    rb'^\{"timestamp":"[^"\\]{1,48}",(?:"ordinal":\d+,)?"type":(?:'
+    rb'"world_state"|"response_item","payload":\{"type":(?:'
+    rb'"(?:additional_tools|function_call|function_call_output|local_shell_call|reasoning|custom_tool_call|custom_tool_call_output)"'
+    rb'|"message",(?:"id":(?:null|"[^"\\]*"),)?"role":"(?:developer|system)"))')
+
+
 def rollout_lines(stream, summary_only):
     for raw in stream:
-        line = raw.decode("utf-8", errors="replace")
-        if not summary_only or any(marker in line for marker in (
-                '"turn_context"', '"task_started"', '"task_complete"', '"turn_aborted"',
-                '"thread_settings_applied"', '"UserMessage"', '"AgentMessage"', '"session_meta"',
-                '"user_message"', '"agent_message"', '"message"', '"token_count"',
-                '"compacted"', '"context_compacted"', '"ContextCompaction"', '"contextCompaction"')):
-            yield line
+        # Filter once on bytes before decoding large tool outputs and diffs.
+        if summary_only and _SUMMARY_NOOP.match(raw):
+            continue
+        if not summary_only or _SUMMARY_RECORD.search(raw):
+            yield raw.decode("utf-8", errors="replace")
 
 
 class _ParseCheckpoint(NamedTuple):
@@ -745,6 +861,85 @@ class RolloutTurns(list):
 
 # Share identical reads across panels without holding the cache lock during I/O.
 _parse_locks = [threading.Lock() for _ in range(32)]
+_summary_pool = ThreadPoolExecutor(max_workers=3, thread_name_prefix="monitor-summary")
+_warm_lock = threading.Lock()
+_warm_started = False
+
+
+def _warm_summaries():
+    # Only fill file caches. Never build a panel, publish a quota, recover
+    # launchers or cache a decision about who may view a particular turn.
+    try:
+        # A wall-clock timeout used to expire inside discovery during a
+        # launch burst. That pushed *all* decoding onto the first page request.
+        # Bound CPU work and file count, excluding scheduling and disk waits.
+        deadline = time.thread_time() + 3
+        with use_language(active_language()):
+            threads = collect_exec_threads(-1)
+            for thread in threads[:512]:
+                if time.thread_time() >= deadline:
+                    return
+                if thread["rollout_path"]:
+                    parse_rollout(thread["rollout_path"], summary_only=True)
+            if threads and time.thread_time() < deadline:
+                legacy_dispatch.history()
+    except (OSError, sqlite3.Error, ValueError, TypeError, KeyError):
+        # Normal reads retry missing data and retain their usual diagnostics.
+        return
+
+
+def warm_panel_history():
+    """Share one bounded read between the panel and the embedded HTTP listener."""
+    global _warm_started
+    if os.environ.get("ANTIGRAVITY_MONITOR_VERIFY_READ_ONLY") == "1" or not SESSIONS_DIR.is_dir():
+        return
+    with _warm_lock:
+        if not _warm_started:
+            threading.Thread(target=_warm_summaries, name="monitor-history", daemon=True).start()
+            _warm_started = True
+
+
+def warm_http_history():
+    # Only the process serving the optional local dashboard schedules this.
+    # A first direct request may already have populated the same caches.
+    if routing.database().is_file():
+        with _rollout_cache_lock:
+            if _rollout_cache:
+                return
+        warm_panel_history()
+
+
+def _preload_archives(indexed, versions):
+    # Start with the largest known archives while discovery checks other logs.
+    # Only seed the existing, versioned file cache. Ownership, quota publication
+    # and ordering are resolved by the foreground reader as usual.
+    candidates = []
+    for sid, record in indexed.items():
+        stamp = versions.get(sid)
+        path = record["rollout_path"]
+        if stamp and stamp[0] >= 64 * 1024 and path.endswith(".jsonl.zst"):
+            candidates.append((stamp[0], pathlib.Path(path)))
+    if not candidates:
+        return ()
+    language = active_language()
+
+    def read(path):
+        with use_language(language):
+            parse_rollout(path, summary_only=True)
+
+    pending = []
+    for _, path in sorted(candidates, reverse=True)[:128]:
+        with _rollout_cache_lock:
+            # Don't churn a nearly full cache on a page flip.
+            if _rollout_cache_size >= 8 * 1024 * 1024:
+                break
+            if (path, True, language) in _rollout_cache:
+                continue
+        try:
+            pending.append(_summary_pool.submit(read, path))
+        except RuntimeError:
+            break
+    return pending
 
 
 def parse_rollout(path_str, *, summary_only=False, preview=False):
@@ -806,7 +1001,9 @@ def _read_cached_rollout(path, key, summary_only, preview):
                     previous = _rollout_cache.pop(key, None)
                     _rollout_cache_size += entry.size() - (previous.size() if previous else 0)
                     _rollout_cache[key] = entry
-                    while len(_rollout_cache) > 128 or _rollout_cache_size > 12 * 1024 * 1024:
+                    # Hundreds of small summaries fit well inside the byte budget.
+                    # A smaller entry cap evicted the next file on every rescan.
+                    while len(_rollout_cache) > 2048 or _rollout_cache_size > 12 * 1024 * 1024:
                         _rollout_cache_size -= _rollout_cache.popitem(last=False)[1].size()
         del turns.checkpoint
     turns.quota_source = (path, stamp[:2])
@@ -1263,7 +1460,7 @@ def session_detail(sid, did, executor, conversation="", *, max_bytes=MAX_PAYLOAD
     return _fit_state(_session_snapshot(sid, did, executor, conversation), max_bytes, sid, did)
 
 
-def _session_snapshot(sid, did, executor, conversation=""):
+def _session_snapshot(sid, did, executor, conversation="", *, catalog=False):
     """Hydrate one known row. Do not rebuild either the deck or search results."""
     if not routing.is_identity(sid) or executor not in ("codex", "dsh"):
         raise ValueError("Missing focused session")
@@ -1277,7 +1474,9 @@ def _session_snapshot(sid, did, executor, conversation=""):
         by_id = {d["dispatch_id"]: d for d in recent}
         # Retain the launcher token on active turns, but prefer the native binding.
         for item in _launcher_snapshot(DISPATCH_LOG, _dispatch_log_stat()):
-            if item.get("session_id") == sid or item.get("dispatch_id") in by_id or item.get("dispatch_id") == sid:
+            if (item.get("session_id") == sid or item.get("dispatch_id") in by_id
+                    or item.get("dispatch_id") == sid
+                    or (did and item.get("dispatch_id") == did and not item.get("session_id"))):
                 entry = dict(item)
                 native = by_id.get(item.get("dispatch_id"))
                 if native:
@@ -1290,7 +1489,10 @@ def _session_snapshot(sid, did, executor, conversation=""):
     requested = {did or sid}
     if executor == "codex":
         requested.update(d["dispatch_id"] for d in launches if d.get("dispatch_id") and d.get("session_id") == sid)
-    state = _build_state(1, sid, did, conversation, "", selection=(threads, requested, launches, 0), detail=True)
+    state = _build_state(1, sid, did, conversation, "", selection=(threads, requested, launches, 0),
+                         detail=not catalog, catalog=catalog)
+    if catalog:
+        return state
     state["sessions"] = [s for s in state["sessions"] if s["session_id"] == sid
                          and (s.get("executor") or "codex") == executor
                          and (not did or did in s.get("dispatch_ids", []))]
@@ -1308,7 +1510,8 @@ def text_snapshot(sid, did, conversation):
                 version = db.execute("PRAGMA user_version").fetchone()[0]
                 native = "native_session_id" if version >= 9 else "NULL"
                 row = db.execute(f"""SELECT executor,conversation,prompt,trace,resume,{native}
-                    FROM jobs WHERE id=? AND started IS NOT NULL""", (did,)).fetchone()
+                    FROM jobs WHERE id=? AND (started IS NOT NULL
+                    OR json_extract(trace,'$.batch_launch') IS NOT NULL)""", (did,)).fetchone()
                 if row and conversation and row[1] != conversation:
                     raise ValueError("Wrong conversation")
                 if row and row[0] == "dsh":
@@ -1316,7 +1519,7 @@ def text_snapshot(sid, did, conversation):
                     if (routing.continuation_session("dsh", trace, row[5], row[4]) or did) != sid:
                         raise ValueError("Wrong session")
                     return {"sessions": [dict(session_id=sid, turns=[dict(turn_id=did, dispatch_id=did,
-                        prompt=row[2], final_message=trace.get("final_message", ""))])]}
+                        prompt=row[2], final_message=trace.get("final_message") or "")])]}
     return _session_snapshot(sid, did, "codex", conversation)
 
 
@@ -1325,7 +1528,8 @@ def page_stamp(files, changes=None):
 
 
 def task_page(**options):
-    return history_page.read(_build_state, _session_snapshot, **options)
+    with use_language(active_language()):
+        return history_page.read(_build_state, _session_snapshot, **options)
 
 
 def _build_state(limit, include_session_id, include_dispatch_id, conversation, query, selection=None, preview_history=False, detail=False, catalog=False):
@@ -1878,7 +2082,8 @@ def conversation_fingerprint(conversation, session_id="", dispatch_id=""):
         compact = "json_extract(context_action,'$.state')" if version >= 16 else "NULL"
         rows = db.execute(f"""SELECT id,executor,status,updated,attempt_id,cancel_requested,interaction_revision,
             native_rollout_path,coalesce(native_session_id,json_extract(trace,'$.session_id'),resume),native_turn_id,started,
-            {routing.followup_mode_column(db)},{compact} FROM jobs WHERE conversation=? ORDER BY id""", (conversation,)).fetchall() if db else []
+            {routing.followup_mode_column(db)},{compact},json_extract(trace,'$.activity_revision')
+            FROM jobs WHERE conversation=? ORDER BY id""", (conversation,)).fetchall() if db else []
     ids = {r[0] for r in rows} | {item.dispatch for item in legacy}
     sessions = {r[8] for r in rows if r[1] == "codex" and r[8]} | {item.session for item in legacy}
     ledger = _launcher_snapshot(DISPATCH_LOG, _dispatch_log_stat())
@@ -1918,68 +2123,96 @@ def conversation_fingerprint(conversation, session_id="", dispatch_id=""):
             latest_codex_quota(islice(quota_paths, _QUOTA_HOT_PATH_LIMIT)))
 
 
-def compute_fingerprint(include_session_id="", include_dispatch_id=""):
+_discovery_lock = threading.Lock()
+_discovery_watch = updates.DirectoryChanges()
+_discovery = None
+
+
+def _native_directory(catalog):
+    """Reuse only a watched tree with an unchanged index and ownership set."""
+    global _discovery
+    versions = {}
+    if os.name != "nt" or not SESSIONS_DIR.is_dir():
+        return _collect_exec_threads(-1, (), versions=versions, catalog=catalog)[0], versions
+    owned = owned_rollouts(routing.native_launches("", "", -1))
+    def index_key():
+        db = state_database()
+        return db, run_models.signature(db), run_models.signature(db.with_name(db.name + "-wal"))
+    with _discovery_lock:
+        quiet = _discovery_watch.quiet(SESSIONS_DIR)
+        key = (SESSIONS_DIR, index_key(), owned)
+        now = time.monotonic()
+        if quiet and not catalog and _discovery and _discovery[0] == key and now < _discovery[1]:
+            return _discovery[2:]
+        _discovery = None
+        rows, _ = _collect_exec_threads(-1, (), versions=versions, catalog=catalog, owned=owned)
+        # Index entries outside the watched directory must still be checked.
+        if key[1] == index_key() and all(r["rollout_path"] and
+                pathlib.Path(r["rollout_path"]).is_relative_to(SESSIONS_DIR) for r in rows):
+            _discovery = key, now + 5, rows, versions
+        return rows, versions
+
+
+def compute_fingerprint(include_session_id="", include_dispatch_id="", *, catalog=False):
     # Quiet native sessions can cross the inactivity threshold without another file write.
     import dsh_context
-    parts = [str(routing.fingerprint()), str(int(time.time() // 60)), str(dsh_context.fingerprint())]
+    session_files = {}
+    parts = [routing.fingerprint(session_files=session_files), int(time.time() // 60)]
+    external = dsh_context.fingerprint()
+    projections = {sid: rev for sid, rev, _ in external or ()}
+    progress = {}
+    live_sessions = set()
     quota_paths = {}
     recover_launchers()
     with routing.connection() as db:
         if db is not None and db.execute("PRAGMA user_version").fetchone()[0] >= 9:
-            parts.append(str(_related_revisions(db)))
+            parts.append(_related_revisions(db))
+            if (db.execute("PRAGMA user_version").fetchone()[0] == routing.SCHEMA_VERSION and
+                    db.execute("SELECT 1 FROM jobs WHERE status='running' AND executor='dsh' LIMIT 1").fetchone()):
+                # Only activity within an already bound DSH attempt can use
+                # the narrow merge. Changes to other jobs invalidate its base.
+                fixed = []
+                for row in db.execute("""SELECT id,conversation,executor,status,attempt_id,cancel_requested,
+                        interaction_revision,native_session_id,native_turn_id,started,resume,
+                        CASE WHEN status='running' THEN json_extract(trace,'$.session_id') END,updated,
+                        CASE WHEN status='running' THEN json_extract(trace,'$.activity_revision') END
+                        FROM jobs ORDER BY id"""):
+                    if row[2] == "dsh" and row[3] == "running" and row[7]:
+                        fixed.append(tuple(row[:-2]))
+                        live_sessions.add(row[7])
+                        progress[row[0]] = (*row[-2:], projections.get(row[7]), session_files.get(row[7]))
+                    else:
+                        fixed.append(tuple(row))
+                parts.append(fixed)
             for (registered,) in db.execute("""SELECT native_rollout_path FROM jobs
                     WHERE executor='codex' AND native_rollout_path IS NOT NULL GROUP BY native_rollout_path
                     ORDER BY MAX(status='running') DESC, MAX(updated) DESC, native_rollout_path"""):
                 path = existing_rollout(pathlib.Path(registered))
                 if len(quota_paths) < _QUOTA_HOT_PATH_LIMIT:
                     quota_paths[path] = None
-                parts.append(str(run_models.signature(path)))
-    summaries = workspace_names.summary_db()
-    for path in (summaries, summaries.with_name(summaries.name + "-wal"), workspace_names.dsh_groups.home() / "storages/workspace.json"):
-        parts.append(str(run_models.signature(path)))
+    # Keep completed and unrelated sessions in the full invalidation key.
+    parts.append({sid: files for sid, files in session_files.items() if sid not in live_sessions})
+    parts.append(None if external is None else [
+        (sid, None if sid in live_sessions else rev, issue) for sid, rev, issue in external])
     dispatch_stat = _dispatch_log_stat()
-    if dispatch_stat is not None:
-        mtime_ns, size = dispatch_stat
-        parts.append(f"d:{mtime_ns}:{size}")
-    state_db = state_database()
-    if state_db.is_file():
-        for path in (state_db, state_db.with_name(state_db.name + "-wal")):
-            try:
-                st = path.stat()
-                parts.append(f"{path.name}:{st.st_mtime_ns}:{st.st_size}")
-            except OSError:
-                pass
-        if include_session_id or include_dispatch_id:
-            dispatches = load_dispatches()
-            target_sids = dispatch_session_ids(dispatches, include_session_id, include_dispatch_id)
-            for thread in collect_exec_threads(limit=0, include_session_ids=target_sids, scan_sessions=False,
-                                               focus_session_id=include_session_id):
-                if not thread["rollout_path"]:
-                    continue
-                path = pathlib.Path(thread["rollout_path"])
-                if len(quota_paths) < _QUOTA_HOT_PATH_LIMIT:
-                    quota_paths[path] = None
-                try:
-                    st = path.stat()
-                    parts.append(f"{path.name}:{st.st_mtime_ns}:{st.st_size}")
-                except OSError:
-                    pass
-    now = datetime.now()
-    if state_db.is_file():
-        day_dirs = [SESSIONS_DIR / f"{day.year:04d}" / f"{day.month:02d}" / f"{day.day:02d}" for day in (now - timedelta(days=delta) for delta in range(3))]
-    else:
-        day_dirs = [p for p in SESSIONS_DIR.glob("*/*/*") if p.is_dir()]
-    for day_dir in day_dirs:
-        if not day_dir.is_dir():
-            continue
-        for fp in sorted(rollout_files(day_dir)):
-            try:
-                st = fp.stat()
-                parts.append(f"{fp.name}:{st.st_mtime_ns}:{st.st_size}")
-            except OSError:
-                pass
-    parts.append(json.dumps(latest_codex_quota(quota_paths), sort_keys=True))
-    return "|".join(parts)
+    parts.extend((run_models.signature(workspace_names.dsh_groups.home() / "storages/workspace.json"),
+                  dispatch_stat))
+    # Use the same eligibility rules as the directory, including old unindexed
+    # exec logs and explicitly registered desktop sessions. A write to an
+    # unrelated desktop log or to its SQLite WAL cannot change the task list.
+    threads, versions = _native_directory(catalog)
+    ledger = _launcher_snapshot(DISPATCH_LOG, dispatch_stat)
+    focus = dispatch_session_ids(ledger, include_session_id, include_dispatch_id)
+    native = {}
+    for thread in sorted(threads, key=lambda t: t["session_id"]):
+        sid = thread["session_id"]
+        native[sid] = (thread, versions[sid])
+        if sid in focus and thread["rollout_path"] and len(quota_paths) < _QUOTA_HOT_PATH_LIMIT:
+            quota_paths[pathlib.Path(thread["rollout_path"])] = None
+    # An unbound launcher can match a different session after a new prompt.
+    # Re-evaluate all candidates together until the launcher has a native ID.
+    pending = any(not d.get("session_id") and d.get("status") == "running" for d in ledger)
+    return history_page.GlobalSources(parts, native, latest_codex_quota(quota_paths), pending, progress)
 
 
 
@@ -2106,13 +2339,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             pass
 
     def do_POST(self):
-        action = {"/api/dsh/schedules": "schedules", "/api/language": "language", "/api/conversation/delete": "delete", "/api/dispatch/stop": "stop",
-                  "/api/dispatch/continue": "continue", "/api/dispatch/native":"native", "/api/dispatch/steer": "steer",
+        action = {"/api/session-access":"session-access", "/api/dsh/schedules": "schedules", "/api/language": "language", "/api/conversation/delete": "delete", "/api/dispatch/stop": "stop",
+                  "/api/dispatch/recipients": "recipients", "/api/dispatch/continue": "continue", "/api/dispatch/native":"native", "/api/dispatch/steer": "steer",
                   "/api/dispatch/question/reply": "question_reply", "/api/dispatch/compact": "compact",
                   "/api/update/install": "update", "/api/update/cli": "update", "/api/update/dismiss": "update"}.get(self.path)
         if self.path == "/api/dispatch/subagents":
             action = "subagents"
-        reply_action = action in ("continue", "question_reply", "steer", "native", "subagents", "schedules")
+        reply_action = action in ("recipients", "session-access", "continue", "question_reply", "steer", "native", "subagents", "schedules")
         if not action:
             self.send_error(404)
             return
@@ -2139,7 +2372,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(size))
             if not isinstance(data, dict):
                 raise ValueError(localize("无效的请求"))
-            if action == "language":
+            if action == "session-access":
+                if self.headers["Host"].split(":")[0] not in ("127.0.0.1","localhost"):
+                    raise ValueError("Invalid local address")
+                import session_cursor
+                result = session_cursor.settings(data)
+            elif action == "language":
                 result = save_language(data.get("language"))
             elif action == "compact":
                 import dsh_context
@@ -2156,6 +2394,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 with routing.connection() as db:
                     routing.session_routes.check_project(db, initiator, data.get("cwd") or "", require=True)
                 result = routing.session_routes.discover(data.get("executor"),data["cwd"],data.get("offset",0),30)
+            elif action == "recipients":
+                import dsh_receipts
+                sender = routing.session_routes.web_owner(data)
+                result = {"recipients": dsh_receipts.reply_recipients(sender)}
             elif action == "continue":
                 options = dict(ownership=data.get("ownership"),expected_owner_revision=data.get("expected_owner_revision"),
                                origin="panel")
@@ -2170,7 +2412,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     if not owner:
                         raise ValueError(localize("当前对话找不到该父派单"))
                     initiator = data.get("conversation_id",owner[0])
-                    if initiator != owner[0] or "chat_token" in data:
+                    if "receipt_policy" in data or "recipient" in data:
+                        import dsh_receipts
+                        initiator = routing.session_routes.web_owner(data)
+                        fields = {k:v for k,v in data.items() if k not in ("conversation_id","chat_token","origin")}
+                        options["alerts"] = dsh_receipts.confirm_reply(initiator, fields)
+                    elif initiator != owner[0] or "chat_token" in data:
                         initiator = routing.session_routes.web_owner(data)
                     receipt = routing.continue_dispatch(initiator, parent, data.get("dispatch_id"), data.get("reply"),
                         expected_parent_revision=data.get("expected_parent_revision", ""), **options,
@@ -2216,9 +2463,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path == "/api/state":
+            with routing.panel_database():
+                return self._read_request(url)
+        return self._read_request(url)
+
+    def _read_request(self, url):
         if url.path == "/api/health":
             import event_followup
-            status = updates.monitor.runtime_state()
+            status = dict(updates.monitor.runtime_state(poll=True))
+            status.pop("tool_loading", None)
             self.update_json(dict(ok=not status.get("runtime_error"), pid=os.getpid(), **status,
                                   listener=event_followup.listener_status()))
             return
@@ -2278,7 +2532,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     return
                 deck_page = int(get("deck_page")) if re.fullmatch(r"\d{1,6}", get("deck_page")) else 0
                 revision = get("list_revision")[:32]
-                files = conversation_fingerprint(scope, sid, did) if scope else compute_fingerprint(sid, did)
+                files = (conversation_fingerprint(scope, sid, did) if scope else
+                         compute_fingerprint(sid, did, catalog=page is not None and not get("last_fingerprint")))
                 changes = {}
                 stamp = page_stamp(files, changes)
                 fp = hashlib.sha256(json.dumps([language, query, sid, did, selected, preview, limit, page, scope,
@@ -2305,7 +2560,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     data["history_projects"] = routing.session_routes.history_projects(data)
                     data["supports_session_detail"] = True
                     data["supports_history_previews"] = True
-                    if preview and not did:
+                    if preview and not did and not data.get("supports_task_paging"):
                         history_previews(data, sid)
                     data["runtime"] = updates.monitor.runtime_state(poll=True)
                     data = _fit_state(data, MAX_PAYLOAD_BYTES, sid, did)
@@ -2315,6 +2570,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             content_type = "application/json; charset=utf-8"
         elif self.path == "/":
             body = (pathlib.Path(__file__).parent / "ui" / "app.html").read_bytes()
+            warm_panel_history()
             content_type = "text/html; charset=utf-8"
         else:
             self.send_error(404)

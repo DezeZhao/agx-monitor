@@ -44,6 +44,13 @@ def _legacy(path):
     return {} if isinstance(data,dict) and data.get("version") == 2 else data
 
 
+def _decode_head(db, sid, raw):
+    data = json.loads(raw)
+    if data.get("total",0) > len(data["turns"]):
+        data["counts"] = dict(db.execute("SELECT anchor,count(*) FROM turns WHERE sid=? GROUP BY anchor", (sid,)))
+    return data
+
+
 @lru_cache(maxsize=48)
 def _committed(path, sid, rev):
     with _index() as db:
@@ -51,16 +58,38 @@ def _committed(path, sid, rev):
         row = db.execute("SELECT snapshot FROM heads WHERE sid=? AND rev=?", (sid,rev)).fetchone()
         if not row:
             return {}
-        data = json.loads(row[0])
-        if data.get("total",0) > len(data["turns"]):
-            data["counts"] = dict(db.execute("SELECT anchor,count(*) FROM turns WHERE sid=? GROUP BY anchor", (sid,)))
-        return data
+        return _decode_head(db, sid, row[0])
 
 
 def _issues(db):
     if db.execute("SELECT 1 FROM sqlite_master WHERE name='sync_issues'").fetchone():
         return dict(db.execute("SELECT sid,reason FROM sync_issues"))
     return {}
+
+
+def catalog_heads(ids):
+    """Read committed previews in one transaction. Keep per-owner filtering in live()."""
+    ids = sorted({sid for sid in ids if _id(sid)})
+    if len(ids) < 2:
+        return {}
+    heads = {}
+    try:
+        with _index() as db:
+            db.execute("BEGIN")
+            issues = _issues(db)
+            for start in range(0, len(ids), 300):
+                batch = ids[start:start+300]
+                slots = ",".join("?" for _ in batch)
+                for sid, raw in db.execute(f"""SELECT sid,snapshot FROM heads
+                        WHERE sid IN ({slots}) AND NOT EXISTS
+                        (SELECT 1 FROM removed WHERE removed.sid=heads.sid)""", batch):
+                    data = _decode_head(db, sid, raw)
+                    if not data.get("pending_history"):
+                        heads[sid] = dict(data, sync_issue=issues[sid]) if issues.get(sid) else data
+    except (OSError, ValueError, sqlite3.Error):
+        return {}
+    # Removed, missing and pending heads use the usual removal and legacy checks.
+    return heads
 
 
 def _snapshot(sid):
@@ -155,11 +184,11 @@ def forget_owner(owner):
     _committed.cache_clear()
 
 
-def live(owner, sid, *, requests=None):
+def live(owner, sid, *, requests=None, heads=None):
     if not _id(sid):
         return {}
     try:
-        data = _snapshot(sid)
+        data = heads[sid] if heads and sid in heads else _snapshot(sid)
         if not isinstance(data, dict):
             return {}
         current = data.get("conversation") == owner
@@ -322,10 +351,10 @@ def stop_schedule_turn(dispatch, token, scope):
     return {"requested": True}
 
 
-def merge(group, sid, traces):
+def merge(group, sid, traces, *, heads=None):
     did, row, turn = group[-1]
     seen = {traces[did].get("dsh_request") for did, _, _ in group}
-    snapshot = live(row["conversation"], sid, requests=seen)
+    snapshot = live(row["conversation"], sid, requests=seen, heads=heads)
     # A late native receipt may repair a disconnected display, never trigger a second prompt.
     last = traces[did]
     events = snapshot.get("turns", [])

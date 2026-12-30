@@ -15,12 +15,13 @@ WARNING = "Recent Codex activity. Exit other CLI sessions, including idle prompt
 
 
 def _directory(value):
+    from dispatch_workspace import workspace_path
     if not isinstance(value, (str, Path)):
         raise ValueError("Missing session directory")
-    path = Path(value)
+    path = workspace_path(value)
     if not path.is_absolute() or not path.is_dir():
         raise ValueError("Expected an existing absolute session directory")
-    return path.resolve(strict=True)
+    return workspace_path(path.resolve(strict=True))
 
 
 def _files(sid=""):

@@ -105,7 +105,7 @@ function entry(){
   el.title=web?tr('管理所选任务所属对话的定时计划','Manage schedules for the selected task’s chat'):tr('回执、通知与定时、提醒记录和审批','Receipts, notifications, schedules, alerts and approvals');
   const silent=info?.preferences?.policy==='silent';
   el.querySelector('small')!.textContent=silent?tr('静默','Silent'):'';
-  byId('inspection-shortcut').textContent=title()+' →';
+  byId('inspection-shortcut').textContent=title();
   byId('menu-watch-task').querySelector('span')!.textContent=web?title():tr('通知与定时','Notifications & schedules');
 }
 export function renderInspection(chat:string, data:Inspection|undefined, en:boolean, send:Call, scope?:Overview, browser?:WebSchedules){

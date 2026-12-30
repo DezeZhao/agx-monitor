@@ -165,6 +165,32 @@ def register(conversation, dispatch):
         return register_in_transaction(db, conversation, dispatch)
 
 
+def read_listener_record():
+    path = routing.database().parent / ".monitor-listener.json"
+    try:
+        raw = path.read_bytes()
+    except PermissionError as denied:
+        if os.name != "nt":
+            raise
+        # Windows can deny an open during the heartbeat's atomic replace.
+        # A dispatch may hold the SQLite writer lock, so keep waits to 31 ms.
+        for delay in (.001, .002, .004, .008, .016):
+            time.sleep(delay)
+            try:
+                raw = path.read_bytes()
+                break
+            except PermissionError:
+                continue
+            except FileNotFoundError:
+                raise denied from None  # A disappearing file is not a legacy listener.
+        else:
+            raise
+    record = json.loads(raw)
+    if not isinstance(record, dict):
+        raise ValueError("Invalid Monitor listener record")
+    return record
+
+
 def listener_ready(db, *, check_record=True):
     if db is None or not db.execute("SELECT 1 FROM sqlite_master WHERE name='event_listeners'").fetchone():
         return False
@@ -174,12 +200,12 @@ def listener_ready(db, *, check_record=True):
     if not check_record:
         return True
     try:
-        record = json.loads((routing.database().parent / ".monitor-listener.json").read_bytes())
+        record = read_listener_record()
     except FileNotFoundError:
         return True  # A pre-registration-file sidecar may still own this ledger.
     except (OSError, ValueError):
         return False
-    if not isinstance(record, dict) or record.get("pid") != listener[0] or record.get("port") != listener[1]:
+    if record.get("pid") != listener[0] or record.get("port") != listener[1]:
         return False
     if isinstance(record.get("heartbeat"), int) and not -5000 <= routing.now_ms()-record["heartbeat"] <= 20000:
         return False
@@ -773,8 +799,8 @@ def listener_status():
             pid, port = db.execute("SELECT pid,port FROM event_listeners WHERE owner='*'").fetchone()
         status = dict(state="unconfirmed", pid=pid)
         try:
-            record = json.loads((routing.database().parent / ".monitor-listener.json").read_bytes())
-            if (isinstance(record, dict) and record.get("pid") == pid and record.get("port") == port
+            record = read_listener_record()
+            if (record.get("pid") == pid and record.get("port") == port
                     and isinstance(record.get("build"), str) and len(record["build"]) == 24
                     and _owns_listener_lease(pid, record)):
                 status.update(state="registered", loaded_build=record["build"])
@@ -854,20 +880,21 @@ def _delivery_loop(sock, agentapi, events_dir, build, pool):
     last_scan = None
     _delivery_log("registered", instance=pool.instance)
     recover_at = heartbeat_at = 0
+    import updates
+    probe = updates.RuntimeProbe()
     reloading = False
     check_at = time.monotonic() + 3
     while True:
         pool.collect()
         if time.monotonic() >= check_at:
             try:
-                if pool.active:
-                    import updates
-                    reloading = bool(build and updates.runtime_build(Path(__file__).resolve().parent) != build)
-                replacement = None if pool.active else _listener_generation(build)
-                if not pool.active:
-                    reloading = False
-                if replacement:
-                    return replacement
+                root = Path(__file__).resolve().parent
+                changed = not build or updates._updating(root) or probe.read(root, time.monotonic()) != build
+                reloading = bool(pool.active and build and changed)
+                if changed and not pool.active:
+                    replacement = _listener_generation(build)
+                    if replacement:
+                        return replacement
             except BlockingIOError:
                 pass  # An installer is still committing. Keep the old loop alive.
             except Exception as exc:
@@ -987,10 +1014,10 @@ def supervise(*, stall_seconds=45, poll_seconds=2):
                         while child.poll() is None:
                             time.sleep(poll_seconds)
                             try:
-                                row = json.loads((directory / ".monitor-listener.json").read_bytes())
+                                row = read_listener_record()
                             except (OSError, ValueError):
                                 row = {}
-                            beat = row.get("heartbeat") if isinstance(row, dict) and row.get("pid") == child.pid else None
+                            beat = row.get("heartbeat") if row.get("pid") == child.pid else None
                             if isinstance(beat, int) and beat != seen:
                                 last_progress, seen = time.monotonic(), beat
                             elif time.monotonic() - last_progress > stall_seconds:

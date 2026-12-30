@@ -24,7 +24,8 @@ def _job(conversation, dispatch_id, db=None, *, page=None):
             row = db.execute(f"""SELECT executor,status,cwd,resume,started,updated,{native_fields},{lineage},{launch} AS launch_model,
                 {attempt} AS attempt_id, json_extract(trace,'$.handoff_from') AS handoff_from,
                 json_extract(trace,'$.workdir') AS workdir, json_extract(trace,'$.model') AS trace_model,
-                json_extract(trace,'$.goal') AS goal,
+                json_extract(trace,'$.model_inherited') AS model_inherited,
+                json_extract(trace,'$.goal') AS goal, json_extract(trace,'$.batch_launch') AS launch_state,
                 json_extract(trace,'$.transport_kind') AS dsh_transport,
                 json_extract(trace,'$.dsh_approval_policy') AS dsh_approval_policy,
                 json_extract(trace,'$.dsh_read_only_hint') AS dsh_read_only_hint,
@@ -130,7 +131,7 @@ def summary(conversation, dispatch_id, *, db=None, reconcile=True, final_message
         job = _job(conversation, dispatch_id, page=page)
     terminal = job["status"] in ("completed", "aborted", "failed")
     model = job["trace_model"] if job["executor"] == "dsh" else None
-    source = "recorded" if model else None
+    source = ("inherited" if job["model_inherited"] else "recorded") if model else None
     reply = job["reply"] or ""
     if terminal and job["session_id"] and job["started"]:
         if job["executor"] == "codex":
@@ -140,8 +141,9 @@ def summary(conversation, dispatch_id, *, db=None, reconcile=True, final_message
                 source = "recorded" if model else None
                 reply = reply or turn.get("final_message") or ""
         elif job["executor"] == "dsh" and not model:
-            model = run_models.dsh(job, {"session_id": job["session_id"]})[0] or None
-            source = "recorded" if model else None
+            details = run_models.dsh_details(job, {"session_id": job["session_id"]})
+            model = details[0] or None
+            source = ("inherited" if details[4] else "recorded") if model else None
     if not model and job["launch_model"] and job["executor"] == "codex":
         model, source = job["launch_model"], "launch"
     native = job["session_id"] or None
@@ -156,6 +158,8 @@ def summary(conversation, dispatch_id, *, db=None, reconcile=True, final_message
                   model=model, model_source=source, workdir=job["workdir"] or job["cwd"] or None,
                   updated_ms=job["updated"])
     if job["executor"] == "dsh":
+        if job["launch_state"]:
+            result["launch_state"] = job["launch_state"]
         if job["dsh_delivery"]:
             delivery = job["dsh_delivery"]
             if terminal and delivery in ("prepared","opened"):

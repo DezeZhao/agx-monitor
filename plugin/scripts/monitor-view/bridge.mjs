@@ -85,7 +85,7 @@ export async function startBridge(ctx, role='desktop', run=runNative) {
               llm: ctx.get('llm'),
               agentDefaultModel: ctx.get('agentDefaultModel'),
             }).then((rows) => send({ type: 'models', rows }))
-          : ['sessions', 'read', 'inspect', 'workspace'].includes(req.action)
+          : ['sessions', 'read', 'inspect', 'workspace', 'sessionEvents'].includes(req.action)
             ? control(ctx, req, controller.signal).then((data) => send({ type: 'result', data }))
             : registry.execute(ctx, req, send, controller, run);
       action
@@ -104,6 +104,7 @@ export async function startBridge(ctx, role='desktop', run=runNative) {
   const provider = ctx.get('sessionPersistence');
   const nativeMove = canMoveHistory(provider, ctx.get('workspaceRegistry'));
   const info = { ...caps, sessionSync:2, sessionOwnership:1, goalReports:1, role, instance, automation:2, monitorAlerts:2, monitorSchedule:scheduleCapable(ctx)?1:0, nativeMove, port: server.address().port, key: key.toString('hex') };
+  info.sessionEvents = 1;
   info.scheduleStop = 1;
   info.scheduleControl = 1;
   info.dispatchStop = 1;

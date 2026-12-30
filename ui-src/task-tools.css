@@ -327,29 +327,30 @@
   cursor: pointer;
   font: 400 13px/1.5 var(--sans);
 }
-.workspace-check input {
+:where(.workspace-check,.cli-auto,.workspace-warning,#session-access,#approval-content,.iw-session) input[type=checkbox] {
   flex: none;
   width: 16px;
   height: 16px;
   margin: 0;
   border: 1px solid color-mix(in srgb, var(--ink-2) 55%, var(--border));
-  border-radius: 4px;
+  border-radius: 5px;
   background: var(--surface);
   cursor: pointer;
   appearance: none;
-  display: grid;
+  display: inline-grid;
   place-items: center;
+  &:disabled { opacity:.55; cursor:default }
+  &:is(:checked,:indeterminate) { background: var(--action); border-color: transparent; }
+  &:checked::after {
+    content: '';
+    width: 4px;
+    height: 8px;
+    border: solid var(--on-action);
+    border-width: 0 1.7px 1.7px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+  &:indeterminate::after { content: ''; width: 8px; height: 2px; background: var(--on-action); }
 }
-.workspace-check input:is(:checked,:indeterminate) { background: var(--action); border-color: transparent; }
-.workspace-check input:checked::after {
-  content: '';
-  width: 4px;
-  height: 8px;
-  border: solid var(--on-action);
-  border-width: 0 1.7px 1.7px 0;
-  transform: translateY(-1px) rotate(45deg);
-}
-.workspace-check input:indeterminate::after { content: ''; width: 8px; height: 2px; background: var(--on-action); }
 .dsh-info {
   display: inline-grid;
   place-items: center;
@@ -407,8 +408,10 @@
   outline: 2px solid var(--clay); outline-offset: 2px;
 }
 @media (forced-colors: active) {
-  .workspace-check input { appearance: auto; }
-  .workspace-check input::after { display: none; }
+  :where(.workspace-check,.cli-auto,.workspace-warning,#session-access,#approval-content,.iw-session) input[type=checkbox] {
+    appearance: auto;
+    &::after { display: none; }
+  }
 }
 @media (max-width: 370px) {
   html[lang='en'] #dsh-group:has(.picker-badge) { font-size: 12px; padding-inline: 9px; gap: 4px; }

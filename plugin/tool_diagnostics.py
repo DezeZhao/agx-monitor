@@ -63,8 +63,13 @@ def analyze(local, states, budget):
 
 def check_host(target, local, workspace=None):
     """Bind only to one active hub in the same standard app profile. No remote hosts."""
-    root = Path.home()/".gemini"
-    if target != root/"config/plugins/antigravity-codex-monitor" or local["status"] != "config_only":
+    try:
+        home = Path.home()
+        root = home.resolve()/".gemini"
+        expected = root/"config/plugins/antigravity-codex-monitor"
+        if target != expected or expected.resolve() != expected or local["status"] != "config_only":
+            return {"status": "profile_unknown"}
+    except (OSError, RuntimeError):
         return {"status": "profile_unknown"}
     folder = root/"antigravity/daemon"
     if workspace and (not workspace.is_absolute() or not workspace.is_dir()):
@@ -72,9 +77,13 @@ def check_host(target, local, workspace=None):
     try:
         hubs = []
         for path in folder.glob("hub_*.json"):
-            if path.resolve() != path or path.stat().st_size > 65536:
+            try:
+                if path.resolve() != path or path.stat().st_size > 65536:
+                    continue
+                meta = parse(path.read_bytes())
+            except (OSError, RuntimeError, ValueError):
+                # A stale or partially written record cannot identify a hub.
                 continue
-            meta = parse(path.read_bytes())
             pid = meta.get("pid")
             if (type(pid) is int and 0 < pid <= 2147483647 and path.name == f"hub_{meta.get('httpPort')}.json"
                     and meta.get("subclientType") == "hub" and dispatch_log.worker_alive(pid)):
@@ -105,7 +114,14 @@ def check_host(target, local, workspace=None):
         scope = [workspace.resolve().as_uri()] if workspace else []
         states = query("GetMcpServerStates", {})
         matches = [s["spec"] for s in states.get("states", []) if s["spec"].get("serverName") == local["server"]]
-        if len(matches) != 1 or Path(matches[0].get("configPath", "")) != target/"mcp_config.json":
+        if len(matches) != 1:
+            return {"status": "registration_unknown"}
+        config = Path(matches[0].get("configPath", ""))
+        canonical = target/"mcp_config.json"
+        # Only the home component may be an alias. Reject redirected plugin
+        # directories and alternate registrations that point to the same file.
+        if (config not in (canonical, home/canonical.relative_to(root.parent))
+                or config.is_symlink() or config.resolve() != canonical):
             return {"status": "registration_unknown"}
         budget = query("GetTokenBase", {"cascadeConfig": {}, "workspaceUris": scope})
         result = analyze(local, states, budget)

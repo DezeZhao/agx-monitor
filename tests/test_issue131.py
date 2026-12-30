@@ -77,6 +77,185 @@ class WorkspaceSharing(unittest.TestCase):
         self.assertEqual(self.job("reader")["status"], "completed")
         self.assertEqual(self.job("writer")["status"], "running")
 
+    def test_managed_checkout_never_admits_a_second_writer(self):
+        for chat in ("room", "other"):
+            routing.save_workspace_mode(chat, "worktree")
+        self.submit("first", "codex", "write")
+        plan, created = self.plan("first"), []
+        tree = ws.working_directory(self.job("first"), plan=plan, created=created)
+        for ready in (False, True):
+            if ready:
+                with routing.connection(True) as db:
+                    ws.finish_preparation(db, self.job("first"), plan, created)
+            for chat in ("room", "other"):
+                with self.subTest(chat=chat, ready=ready), self.assertRaises(routing.ResourceConflictError) as err:
+                    self.submit("second", "dsh", "write", chat=chat, cwd=tree)
+                self.assertEqual(err.exception.conflicts[0]["reason"], "overlapping_directory")
+                self.assertIsNone(self.job("second"))
+        self.recheck("first")
+        self.stop("first")
+        self.submit("second", "dsh", "write", chat="other", cwd=tree)
+
+    def test_parallel_writers_opt_in_and_revocation(self):
+        for chat in ("room", "other"):
+            routing.save_workspace_mode(chat, "worktree")
+        with routing.connection() as db:
+            self.assertFalse(ws.workspace_location(db, "room")["parallel_writes"])
+        with self.assertRaises(ValueError):
+            routing.save_workspace_mode("room", "worktree", parallel_writes="false")
+        self.submit("first", "codex", "write")
+        tree = self.activate("first")
+        routing.save_workspace_mode("room", "worktree", parallel_writes=True)
+        with self.assertRaises(routing.ResourceConflictError):
+            self.submit("not-authorized", "dsh", "write", chat="other", cwd=tree)
+        (tree / "hello.txt").write_text("live")
+        before = ws.git(tree, "ls-files", "--stage").stdout
+        info = self.submit("second", "dsh", "write", cwd=tree)
+        self.assertEqual(info["shared_with"], ["first"])
+        self.assertEqual(info["snapshot"], "none")
+        self.assertEqual(self.activate("second"), tree)
+        self.assertEqual((tree / "hello.txt").read_text(), "live")
+        self.assertEqual(ws.git(tree, "ls-files", "--stage").stdout, before)
+        with routing.connection() as db:
+            self.assertTrue(ws.workspace_location(db, "room")["parallel_writes"])
+            self.assertTrue(routing.workspace_details(db, "first")["active"][0]["shared"])
+        self.submit("separate", "codex", "write")
+        self.assertNotEqual(self.plan("separate").resource_path, tree)
+        routing.save_workspace_mode("other", "worktree", parallel_writes=True)
+        self.submit("third", "codex", "write", chat="other", cwd=tree)
+        routing.save_workspace_mode("room", "worktree", parallel_writes=False)
+        self.recheck("first", "second", "third")
+        with self.assertRaises(routing.ResourceConflictError):
+            self.submit("after-off", "dsh", "write", cwd=tree)
+
+    def test_opt_in_does_not_admit_writers_during_copy_or_without_attestation(self):
+        routing.save_workspace_mode("room", "worktree")
+        routing.save_workspace_mode("room", "worktree", parallel_writes=True)
+        self.submit("copy", "codex", "write")
+        plan, created = self.plan("copy"), []
+        tree = ws.working_directory(self.job("copy"), plan=plan, created=created)
+        with self.assertRaises(routing.ResourceConflictError):
+            self.submit("during", "dsh", "write", cwd=tree)
+        with routing.connection(True) as db:
+            ws.finish_preparation(db, self.job("copy"), plan, created)
+            db.execute("UPDATE workspace_runs SET attempt='obsolete' WHERE dispatch='copy'")
+        with self.assertRaises(routing.ResourceConflictError):
+            self.submit("stale", "dsh", "write", cwd=tree)
+
+    def test_join_does_not_hold_source_while_its_worker_starts(self):
+        routing.save_workspace_mode("room", "worktree")
+        routing.save_workspace_mode("other", "in-place")
+        self.submit("first", "dsh", "write")
+        tree = self.activate("first")
+        routing.save_workspace_mode("room", "worktree", parallel_writes=True)
+        self.submit("join", "codex", "write", cwd=tree)
+        routing.save_workspace_mode("room", "worktree", parallel_writes=False)
+        self.assertEqual(self.submit("source", "codex", "write", chat="other")["waiting_for"], [])
+        self.recheck("join")
+        self.assertEqual(self.activate("join"), tree)
+
+    def test_back_to_back_explicit_writers_share_existing_checkout_without_preparation(self):
+        routing.save_workspace_mode("room", "worktree")
+        self.submit("base", "codex", "write")
+        tree = self.activate("base")
+        self.stop("base")
+        routing.save_workspace_mode("room", "worktree", parallel_writes=True)
+        for name in ("first", "second"):
+            self.submit(name, "codex", "write", cwd=tree)
+            self.assertIsNone(self.plan(name).target)
+        self.recheck("second", "first")
+        for name in ("second", "first"):
+            self.assertEqual(self.activate(name), tree)
+
+    def test_opt_in_allows_distinct_resumes_but_never_the_same_session(self):
+        routing.save_workspace_mode("room", "worktree")
+        routing.save_workspace_mode("room", "worktree", parallel_writes=True)
+        for did in ("one", "two"):
+            self.submit(did, "codex", "write")
+            tree = self.activate(did)
+            dispatch_worker.save(self.job(did), {"workdir": str(tree), "session_id": "native-" + did}, "completed")
+        for did in ("one", "two"):
+            routing.continue_dispatch("room", did, "resume-" + did, "continue")
+            self.assertEqual(self.plan("resume-" + did).resource_path, tree)
+        self.recheck("resume-one", "resume-two")
+        with self.assertRaises(routing.ResourceConflictError) as duplicate:
+            routing.continue_dispatch("room", "one", "duplicate", "continue")
+        self.assertEqual(duplicate.exception.conflicts[0]["kind"], "session")
+
+    def test_distinct_resumes_cannot_write_one_slot(self):
+        routing.save_workspace_mode("room", "worktree")
+        trees = []
+        for did in ("one", "two"):
+            self.submit(did, "codex", "write")
+            tree = self.activate(did)
+            trees.append(tree)
+            dispatch_worker.save(self.job(did), {"workdir": str(tree), "session_id": "native-" + did}, "completed")
+        self.assertEqual(trees[0], trees[1])
+        routing.continue_dispatch("room", "one", "first", "continue")
+        with self.assertRaises(routing.ResourceConflictError) as err:
+            routing.continue_dispatch("room", "two", "second", "continue")
+        self.assertEqual(err.exception.conflicts[0]["reason"], "overlapping_directory")
+        self.stop("first")
+        self.assertEqual(routing.continue_dispatch("room", "two", "second", "continue")["status"], "running")
+
+    def test_review_does_not_copy_into_a_live_checkout_in_either_order(self):
+        routing.save_workspace_mode("room", "worktree")
+        routing.save_workspace_mode("other", "in-place")
+        sub = self.repo / "sub"
+        sub.mkdir()
+        (sub / "base.txt").write_text("base")
+        self.submit("first", "codex", "write", cwd=sub)
+        workdir = self.activate("first")
+        tree = workdir.parent
+        (self.repo / ".gitmodules").write_text('[submodule "new"]\n\tpath = new\n\turl = ./new\n')
+        ws.git(self.repo, "add", ".gitmodules")
+        (self.repo / "later.txt").write_text("private source edit")
+        before = ws.git(tree, "ls-files", "--stage").stdout
+        with patch.object(ws, "prepare_submodules", side_effect=AssertionError("review seeded modules")), \
+                patch.object(ws, "extend_checkout", side_effect=AssertionError("review expanded scope")):
+            info = self.submit("direct", "dsh", "read-only", cwd=tree)
+            self.assertEqual(info["snapshot"], "none")
+            self.submit("source", "codex", "write", chat="other")
+            self.recheck("direct", "source")
+            self.assertEqual(self.activate("direct"), tree)
+            self.stop("source")
+            self.stop("direct")
+            dispatch_worker.save(self.job("first"), {"workdir": str(workdir), "session_id": "native"}, "completed")
+            info = self.submit("inferred", "dsh", "read-only")
+            self.assertEqual(info["snapshot"], "none")
+            routing.continue_dispatch("room", "first", "child", "continue")
+            self.recheck("inferred", "child")
+            self.assertEqual(self.activate("child"), workdir)
+            self.assertEqual(self.activate("inferred"), tree)
+        self.assertEqual(ws.git(tree, "ls-files", "--stage").stdout, before)
+        self.assertFalse((tree / ".gitmodules").exists())
+        self.assertFalse((tree / "later.txt").exists())
+
+    def test_auto_writer_keeps_plain_directory_lock_in_both_orders(self):
+        plain = self.root / "plain"
+        nested = plain / "sub"
+        nested.mkdir(parents=True)
+        for fixed in ("in-place", "worktree"):
+            routing.save_workspace_mode("other", fixed)
+            for first, second in (("room", "other"), ("other", "room")):
+                did = fixed + "-" + first
+                self.submit(did, "dsh", "write", chat=first, cwd=nested)
+                with self.assertRaises(routing.ResourceConflictError):
+                    self.submit("blocked", "dsh", "write", chat=second, cwd=plain)
+                self.stop(did)
+
+    def test_auto_startup_review_never_selects_an_old_tree(self):
+        self.submit("old", "codex", "write", request="worktree")
+        tree = self.activate("old")
+        dispatch_worker.save(self.job("old"), {"workdir": str(tree)}, "completed")
+        self.submit("auto", "codex", "write")
+        self.assertEqual(self.plan("auto").directory, self.repo)
+        with self.assertRaises(routing.ResourceConflictError):
+            self.submit("locked", "dsh", "read-only")
+        routing.save_workspace_mode("room", "worktree")
+        self.submit("fixed", "dsh", "read-only")
+        self.assertEqual(self.plan("fixed").directory, self.repo)
+
     def test_foreign_checkout_reader_does_not_reserve_source_after_copy(self):
         routing.save_workspace_mode("room", "in-place")
         routing.save_workspace_mode("other", "worktree")
@@ -207,6 +386,8 @@ class WorkspaceSharing(unittest.TestCase):
     def test_fixed_mode_does_not_bypass_snapshot_or_native_lease(self):
         routing.save_workspace_mode("room", "in-place")
         routing.save_workspace_mode("other", "in-place")
+        for owner in ("room", "other"):
+            routing.save_workspace_mode(owner, "in-place", parallel_writes=True)
         self.submit("copy", "dsh", "write", request="worktree")
         with self.assertRaises(routing.ResourceConflictError) as blocked:
             self.submit("foreign", "codex", "write", chat="other")

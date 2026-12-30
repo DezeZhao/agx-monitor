@@ -372,8 +372,9 @@ class UpdateTests(unittest.TestCase):
         tools = saved["mcpServers"]["monitor"].pop("tools")
         self.assertTrue(tools["open_codex_monitor"]["eager"])
         self.assertTrue(tools["continue_monitor_dispatch"]["eager"])
-        self.assertEqual(len(tools), 16)
-        self.assertEqual(sum(t["eager"] is False for t in tools.values()), 14)
+        self.assertEqual(len(tools), 17)
+        self.assertFalse(tools['open_codex_monitor_batch']['eager'])
+        self.assertEqual(sum(t["eager"] is False for t in tools.values()), 15)
         self.assertEqual(saved, self.config)
         self.assertEqual((self.target / "workspace-names.json").read_bytes(), policy)
         for name in ("cli_updates.py", "executables.py", "ui/app.html", "skills/monitor-dispatch/SKILL.md"):

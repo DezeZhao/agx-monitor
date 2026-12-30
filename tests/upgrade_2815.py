@@ -11,6 +11,15 @@ from upgrade_2814 import NAME, PERSONAL, Profile, PROBE, REPO, SEED
 
 VERSION = "2.8.15"
 CORE = {"open_codex_monitor", "continue_monitor_dispatch"}
+LEGACY = CORE | {
+    "get_dispatch_status", "set_monitor_executor", "reply_to_monitor_question",
+    "steer_monitor_dispatch", "cancel_monitor_dispatch", "list_dsh_models",
+    "list_codex_models", "list_dsh_workspaces", "manage_dsh_workspace",
+    "list_codex_sessions", "list_dsh_sessions", "read_dsh_session",
+    "notify_conversation", "respond_to_dsh_delegation",
+}
+RENAMED = LEGACY - {"read_dsh_session"} | {"read_session"}
+CURRENT = RENAMED | {"open_codex_monitor_batch"}
 
 
 class Installation(Profile):
@@ -34,9 +43,10 @@ class Installation(Profile):
         print("PASS install, MCP panel and state", self.home.name, version, *args, flush=True)
         return receipt
 
-    def flags(self):
+    def flags(self, expected=CURRENT):
         tools = json.loads(self.config.read_bytes())["mcpServers"]["monitor"]["tools"]
-        assert len(tools) == 16 and all(type(v["eager"]) is bool for v in tools.values())
+        assert set(tools) == expected, (set(tools) - expected, expected - set(tools))
+        assert all(type(v["eager"]) is bool for v in tools.values())
         return {k for k, v in tools.items() if v["eager"]}
 
 
@@ -80,13 +90,15 @@ def exercise(archive):
                 profile.probe(SEED + PROBE)
             receipt = profile.install(candidate, VERSION, "--force", "--update-from", version)
             assert profile.flags() == CORE
-            assert len(receipt["migrated_tools"]) == (0 if version == "2.8.12" else 14)
+            migrated = set() if version == "2.8.12" else CURRENT - CORE
+            assert sorted(receipt["migrated_tools"]) == sorted(migrated)
             if version != "2.8.14":
                 continue
 
             profile.probe(PROBE)
             profile.install(old, version, "--force")
-            assert profile.flags() == CORE
+            # The old installer retains unfamiliar entries and adds its own reader.
+            assert profile.flags(CURRENT | LEGACY) == CORE | {"read_dsh_session"}
             profile.probe(PROBE)
             profile.install(candidate, VERSION, "--force", "--update-from", version)
             assert profile.flags() == CORE
@@ -97,8 +109,7 @@ def exercise(archive):
             p = Installation(root/case)
             p.install(old, version)
             p.personal.write_bytes(PERSONAL)
-            all_names = p.flags()
-            assert len(all_names) == 16
+            assert p.flags(LEGACY) == LEGACY
             if case == "mixed":
                 config = json.loads(p.config.read_bytes())
                 for k in CORE:
@@ -108,13 +119,14 @@ def exercise(archive):
             if case == "undo":
                 assert p.flags() == CORE
                 assert p.command(candidate, "tools", "--undo", "--apply")["applied"]
-                assert p.flags() == all_names
+                # Undo removes the new batch flag, retaining the reader's new name.
+                assert p.flags(RENAMED) == RENAMED
                 p.install(old, version, "--force")
-                assert p.flags() == all_names
+                assert p.flags(RENAMED | LEGACY) == RENAMED | LEGACY
                 p.install(candidate, VERSION, "--force")
                 assert p.flags() == CORE
             else:
-                assert p.flags() == (all_names if case == "keep" else all_names - CORE)
+                assert p.flags() == (RENAMED if case == "keep" else RENAMED - CORE)
             print("PASS", case, flush=True)
 
 

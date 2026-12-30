@@ -1,4 +1,5 @@
 """Monitor input handling for native Antigravity tools and legacy MCP clients."""
+import hashlib
 import json
 import os
 import sys
@@ -6,14 +7,27 @@ import time
 
 # These are the model-visible tools only. Never add panel-only actions here.
 SCOPED_TOOLS = (
-    "open_codex_monitor", "continue_monitor_dispatch", "get_dispatch_status",
+    "open_codex_monitor", "open_codex_monitor_batch", "continue_monitor_dispatch", "get_dispatch_status",
     "set_monitor_executor", "reply_to_monitor_question", "steer_monitor_dispatch",
     "cancel_monitor_dispatch", "list_dsh_models", "list_codex_models",
     "list_dsh_workspaces", "manage_dsh_workspace",
 )
-SESSION_TOOLS = ("list_codex_sessions", "list_dsh_sessions", "read_dsh_session")
+SESSION_TOOLS = ("list_codex_sessions", "list_dsh_sessions", "read_session")
 MODEL_TOOLS = SCOPED_TOOLS + SESSION_TOOLS + ("notify_conversation", "respond_to_dsh_delegation")
 _QUOTED = {json.dumps(tool): tool for tool in MODEL_TOOLS}
+
+
+def continuation_id(args, alerts):
+    """Use the same default ID for a submitted continuation and its host transcript."""
+    fields = [args["conversation_id"], args["parent_dispatch_id"], args["reply"],
+              args.get("expected_parent_revision", ""), args.get("origin", "agent")]
+    fields.extend(args.get(key) for key in ("effort", "codex_speed", "codex_model", "dsh_model",
+                                            "dsh_allow_subagents", "dsh_permission", "mode"))
+    if alerts:
+        fields.append(alerts)
+    if args.get("ownership") == "keep":
+        fields.append("keep")
+    return "reply-" + hashlib.sha256(json.dumps(fields).encode()).hexdigest()
 
 
 def _unique(pairs):
@@ -52,7 +66,26 @@ def _native_property(field):
     return field
 
 
-def native_schema(schema):
+# Only these generated input labels duplicate names in the two eager tools.
+# Keep the actual tool title, custom field titles and SDK registration intact.
+_DISPATCH_LABELS = {
+    "open_codex_monitor": frozenset({
+        "session_id", "dispatch_id", "conversation_id", "prompt", "cwd", "mode", "effort",
+        "resume_session_id", "codex_speed", "codex_model", "followup_mode", "dsh_model",
+        "dsh_allow_subagents", "workspace_mode", "dsh_agent", "dsh_permission", "dsh_mode",
+        "goal_rounds", "receipt_policy", "notify_mode", "report_minutes", "ownership",
+        "expected_owner_revision",
+    }),
+    "continue_monitor_dispatch": frozenset({
+        "parent_dispatch_id", "reply", "dispatch_id", "conversation_id", "expected_parent_revision",
+        "origin", "effort", "codex_speed", "codex_model", "dsh_model", "dsh_allow_subagents",
+        "receipt_policy", "notify_mode", "mode", "dsh_permission", "ownership",
+        "expected_owner_revision",
+    }),
+}
+
+
+def native_schema(schema, tool_name=None):
     """Accept a saved payload on the *same* tool, before host type checking.
 
     Keep the SDK's original registration intact for validation after decoding.
@@ -64,10 +97,26 @@ def native_schema(schema):
     required = result.pop("required", [])
     properties = {key: field if key in required else _native_property(field)
                   for key, field in schema["properties"].items()}
+    labels = _DISPATCH_LABELS.get(tool_name)
+    if labels:
+        if result.get("title") == tool_name + "Arguments":
+            result.pop("title")
+        for key, field in properties.items():
+            if key in labels and field.get("title") == key.replace("_", " ").title():
+                properties[key] = {k: v for k, v in field.items() if k != "title"}
+    if tool_name == "open_codex_monitor":
+        label = "Host label only."
+        envelope = "Native only. Use alone. Never nest."
+    elif tool_name == "continue_monitor_dispatch":
+        label = "Host label only. Omit on lazy calls."
+        envelope = "Native only. Object or JSON text alone. Never nest in lazy calls."
+    else:
+        label = "Host display label only. Omit from lazy calls."
+        envelope = "Native only. Object or JSON text alone. Never nest this key inside call_mcp_tool.Arguments."
     result["properties"] = dict(properties, toolSummary={
-        "type": "string", "description": "Host display label only. Omit from lazy calls.",
+        "type": "string", "description": label,
     }, Arguments={
-        "description": "Native only. Object or JSON text alone. Never nest this key inside call_mcp_tool.Arguments.",
+        "description": envelope,
         "anyOf": [{"type": "object"}, {"type": "string"}],
     })
     if required:

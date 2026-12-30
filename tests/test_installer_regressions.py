@@ -134,11 +134,11 @@ class InstallerRegressions(unittest.TestCase):
             self.assertEqual(saved["mcpServers"]["extra"], unrelated)
             entry = saved["mcpServers"][name]
             self.assertEqual(set(entry["tools"]), {
-                "open_codex_monitor", "continue_monitor_dispatch", "get_dispatch_status",
+                "open_codex_monitor", "open_codex_monitor_batch", "continue_monitor_dispatch", "get_dispatch_status",
                 "set_monitor_executor", "reply_to_monitor_question", "steer_monitor_dispatch",
                 "cancel_monitor_dispatch", "notify_conversation",
                 "list_codex_models", "list_dsh_models", "list_dsh_workspaces", "manage_dsh_workspace",
-                "list_codex_sessions", "list_dsh_sessions", "read_dsh_session", "respond_to_dsh_delegation",
+                "list_codex_sessions", "list_dsh_sessions", "read_session", "respond_to_dsh_delegation",
             })
             self.assertEqual({n for n, c in entry["tools"].items() if c["eager"]},
                              {"open_codex_monitor", "continue_monitor_dispatch"})

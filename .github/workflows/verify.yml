@@ -68,7 +68,12 @@ jobs:
       - name: Install and verify the packaged MCP server
         shell: bash
         run: |
-          target="$(python -c 'import tempfile; print(tempfile.mkdtemp())')/monitor"
+          staging="$(python -c 'import tempfile; print(tempfile.mkdtemp())')"
+          target="$staging/monitor"
+          python scripts/package_release.py HEAD "$staging/packages"
+          asset="$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["assets"][0]["name"])' "$staging/packages/monitor-update.json")"
+          python -m zipfile -e "$staging/packages/$asset" "$staging/unpacked"
+          cd "$staging/unpacked/${asset%.zip}"
           python install.py install --target-dir "$target"
           python install.py verify --panel-only --target-dir "$target"
           python install.py uninstall --target-dir "$target"
@@ -166,7 +171,8 @@ jobs:
       matrix:
         os: ${{ fromJSON(inputs.macos_runner == 'macos-26-intel' && '["macos-26-intel"]' || '["ubuntu-latest","macos-latest","windows-latest"]') }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    # The two queued schedule checks each observe two real minute boundaries.
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash
@@ -201,6 +207,20 @@ jobs:
           node tests/native_resume_wait.mjs
           python -u tests/native_children.py desktop-write desktop-stop resident-write resident-stop
           python -u tests/native_children.py desktop-disconnect resident-disconnect desktop-nested resident-nested
+      - name: Check bridge tool cancellation
+        if: success() || failure()
+        run: |
+          cli=.github/native-ci/node_modules/@deepseek-ai/dsh/lib/bin.js
+          for role in sdk desktop; do
+            python -u tests/native_124_dispatch.py "$cli" "$role" tools
+          done
+      - name: Check queued schedule controls
+        if: success() || failure()
+        run: |
+          cli=.github/native-ci/node_modules/@deepseek-ai/dsh/lib/bin.js
+          for role in sdk desktop; do
+            python -u tests/native_124_schedules.py "$cli" queue "$role" standard
+          done
       - name: Check concurrent SDK startup and replay protection
         if: success() || failure()
         run: python -u tests/native_issue122.py .github/native-ci/node_modules/@deepseek-ai/dsh/lib/bin.js

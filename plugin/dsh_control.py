@@ -68,6 +68,37 @@ def exit_probe(pid):
             yield lambda: queue.control(None, 1, 0)
 
 
+def _windows_wait(child, owner, path, run):
+    # The supervisor is a child of the worker. Observe both process handles
+    # without reopening the lease five times a second. The lease also covers
+    # cancellation without worker exit and protects against a recycled PID.
+    import ctypes
+    from ctypes import wintypes as wt
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.restype = wt.HANDLE
+    parent = kernel.OpenProcess(0x100000, False, owner)  # SYNCHRONIZE
+    try:
+        if parent:
+            handles = (wt.HANDLE * 2)(int(child._handle), parent)
+            while dispatch_log.active(path, run) is True:
+                result = kernel.WaitForMultipleObjects(2, handles, False, 2000)
+                if result == 0:
+                    return child.wait()
+                if result == 1:
+                    return 130
+                if result != 258:  # WAIT_TIMEOUT
+                    break
+        while dispatch_log.active(path, run) is True:
+            try:
+                return child.wait(timeout=.5)
+            except subprocess.TimeoutExpired:
+                pass
+        return 130
+    finally:
+        if parent:
+            kernel.CloseHandle(wt.HANDLE(parent))
+
+
 def supervise(owner, token, args):
     if os.name == "nt":
         from windows_job import protect_windows_children
@@ -82,15 +113,10 @@ def supervise(owner, token, args):
             return 130
         child = subprocess.Popen(args, stdin=sys.stdin, stdout=sys.stdout, stderr=sys.stderr)
         try:
-            while dispatch_log.active(path, run) is True:
-                try:
-                    return child.wait(timeout=.2)
-                except subprocess.TimeoutExpired:
-                    pass
+            return _windows_wait(child, owner, path, run)
         finally:
             if not protected and child.poll() is None:
                 kill_windows_tree(child)
-        return 130  # Exiting closes the Job handle, terminating every descendant.
 
     # A stop signal can interrupt the polling thread or its previous handler.
     # Taking a Condition lock here can deadlock the supervisor before it reaps the CLI.

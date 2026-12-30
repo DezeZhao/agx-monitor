@@ -642,6 +642,7 @@ export async function runNative(ctx, r, send, signal) {
       usage(ctx, session, send);
       return;
     }
+    const inspections = new Set();
     let reply = '',
       reason,
       endSeq,
@@ -686,6 +687,10 @@ export async function runNative(ctx, r, send, signal) {
             } catch {
               input = {};
             }
+          if (data.name==='read_session'||(data.name==='run_code' && /read_session/.test(input?.code||''))) {
+            inspections.add(data.callId);
+            input={redacted:true};
+          }
           if (data.name==='notify_commander'||data.name==='notify_dispatch'||(data.name==='run_code' && /notify_(commander|dispatch)/.test(input?.code||'')))
             input = {redacted:true};
           send({ type: 'tool_call', callId: data.callId, tool: data.name, input:data.name==='notify_commander'?{}:input });
@@ -695,7 +700,7 @@ export async function runNative(ctx, r, send, signal) {
             type: 'tool_result',
             callId: data.message.toolCallId,
             status: data.message.isError ? 'error' : 'completed',
-            result: text(data.message).slice(0, 32768),
+            result: inspections.delete(data.message.toolCallId) ? '[session query]' : text(data.message).slice(0, 32768),
           });
         if (type === 'turn/end') {
           endSeq = seq + 1;

@@ -109,7 +109,7 @@ def _check_cutover(folder):
         import event_followup
         with routing.connection(timeout=.15) as primary:
             if event_followup.listener_ready(primary):
-                status=json.loads(record.read_bytes())
+                status=event_followup.read_listener_record()
                 if status.get('dsh_alerts')!=2:
                     raise LegacyWriterActive('Reload the Monitor sidecar before upgrading notifications.')
 
@@ -139,7 +139,21 @@ def ledger(write=False, *, reserve=False):
                 _check_cutover(folder)
             # scheduler_hosts also signals readiness to the native bridge.
             # Publish it atomically with the new inbox, even after a crash.
-            db.executescript('BEGIN IMMEDIATE;\n'+SCHEMA)
+            db.execute("BEGIN IMMEDIATE")
+            schema = db.execute("PRAGMA schema_version").fetchone()[0]
+            installed = (db.execute("SELECT 1 FROM sqlite_master WHERE name='metadata'").fetchone()
+                         and db.execute("SELECT 1 FROM metadata WHERE key='dispatch_schema' AND value=?",
+                                        (f"1/{schema}",)).fetchone())
+            if not installed:
+                # executescript would commit first and release the writer lock.
+                statement = ""
+                for line in SCHEMA.splitlines(keepends=True):
+                    statement += line
+                    if sqlite3.complete_statement(statement):
+                        db.execute(statement)
+                        statement = ""
+                if statement.strip():
+                    raise ValueError("Incomplete DSH automation schema.")
             db.execute("INSERT OR IGNORE INTO metadata VALUES('instance',?)", (profile(),))
             db.execute("INSERT OR IGNORE INTO metadata VALUES('home',?)", (str(folder.parent),))
         elif not db.execute("SELECT 1 FROM sqlite_master WHERE name='metadata'").fetchone():
@@ -156,6 +170,9 @@ def ledger(write=False, *, reserve=False):
             return
         if write:
             dsh_notices.install(db)
+            if not installed:
+                schema = db.execute("PRAGMA schema_version").fetchone()[0]
+                db.execute("INSERT OR REPLACE INTO metadata VALUES('dispatch_schema',?)", (f"1/{schema}",))
         yield db
         db.commit()
     finally:

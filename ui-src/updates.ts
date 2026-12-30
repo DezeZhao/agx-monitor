@@ -1,3 +1,4 @@
+import { wireToolLoading } from './tool-loading';
 import { language, tr } from './language';
 type Notice = {from_version: string; to_version: string; message: string; message_key?: string};
 type Channel = 'monitor' | 'cli';
@@ -46,57 +47,7 @@ export function wireUpdates(call: Call) {
   const migrationBody = document.getElementById('major-message')!;
   const dismiss = document.getElementById('major-dismiss') as HTMLButtonElement;
   const checkButtons = ['check-update-btn', 'menu-check-update'].map(id => document.getElementById(id) as HTMLButtonElement);
-  const toolsDialog = document.getElementById('tools-dialog') as HTMLDialogElement;
-  const toolsButton = document.getElementById('menu-tools');
-  const steps = document.getElementById('tools-steps')!;
-  const feedback = document.getElementById('tools-feedback')!;
-  let loading: UpdateState['tool_loading'];
-  function drawTools() {
-    const eager = loading?.eager ?? [], lazy = loading?.lazy ?? [], disabled = loading?.disabled ?? [];
-    const known = loading?.status === 'config_only';
-    document.getElementById('tools-count')!.textContent = known
-      ? tr("预加载 {0} 项，按需加载 {1} 项，禁用 {2} 项", eager.length, lazy.length, disabled.length)
-      : tr("暂时无法读取工具配置");
-    document.getElementById('tools-status')!.textContent = [
-      loading?.migrated ? tr("已迁移旧版的全量预加载设置。") : '',
-      tr("此处仅显示本地配置。宿主可能因共享预算不足而移除工具。"),
-      disabled.length ? tr("加载方式不会解除工具禁用限制。") : ''
-    ].filter(Boolean).join(' ');
-    document.getElementById('tools-details')!.hidden = !known;
-    document.getElementById('tools-list')!.textContent = [
-      [tr("预加载"), ...eager], [tr("按需加载"), ...lazy], [tr("禁用"), ...disabled]
-    ].filter(group => group.length > 1).map(group => group.join('\n')).join('\n\n');
-    const mode = known && loading?.mode === 'recommended' ? 'lazy' : 'recommended';
-    steps.textContent = 'python install.py doctor --host\npython install.py tools --mode ' + mode;
-    document.getElementById('tools-hint')!.textContent = [
-      mode === 'lazy' ? tr("若两个派单入口都被移除，可预览全部按需加载。") : tr("推荐仅预加载派单和续接。"),
-      loading?.undo_available ? tr("可用 python install.py tools --undo 预览撤销。") : ''
-    ].filter(Boolean).join(' ');
-  }
-  if (toolsButton && toolsDialog) {
-    toolsButton.hidden = false;
-    toolsButton.onclick = () => {
-      feedback.textContent = '';
-      (document.getElementById('tools-details') as HTMLDetailsElement).open = false;
-      drawTools();
-      toolsDialog.showModal();
-    };
-    document.getElementById('tools-close')!.onclick = () => toolsDialog.close();
-    document.getElementById('tools-copy')!.onclick = async () => {
-      try {
-        await navigator.clipboard.writeText(steps.textContent || '');
-        feedback.textContent = tr("已复制，可在安装包目录中运行。");
-      } catch {
-        if (!toolsDialog.open) return;
-        const range = document.createRange();
-        range.selectNodeContents(steps);
-        const selection = window.getSelection();
-        selection?.removeAllRanges();
-        selection?.addRange(range);
-        feedback.textContent = tr("请手动复制上方命令。");
-      }
-    };
-  }
+  const tools = wireToolLoading();
   let state: UpdateState = {installed_version: ''};
   let actionError = '';
   let toastTimer = 0;
@@ -476,10 +427,7 @@ export function wireUpdates(call: Call) {
   window.addEventListener('pagehide', cancelWaiting);
   return {cancelWaiting, showHint: showCheckToast,
     runtime(next: Pick<UpdateState, 'installed_version' | 'reload_required' | 'runtime_error' | 'runtime_file' | 'tool_loading'>) {
-      if (JSON.stringify(loading) !== JSON.stringify(next.tool_loading)) {
-        loading = next.tool_loading;
-        if (toolsDialog?.open) { feedback.textContent = ''; drawTools(); }
-      }
+      tools.update(next.tool_loading);
       if (installing || (!next.installed_version && !next.runtime_error)) return;
       const changed = !!next.reload_required !== !!state.reload_required || next.runtime_error !== state.runtime_error || next.runtime_file !== state.runtime_file;
       if (!changed && next.installed_version === state.installed_version) return;
@@ -501,7 +449,7 @@ export function wireUpdates(call: Call) {
     drawBadge();
     refreshLocalStatus();
   }, dispose() { window.clearInterval(timer); cancelWaiting(); }, redraw() {
-    if (toolsDialog?.open) drawTools();
+    tools.redraw();
     draw();
     if (dialog.open) { offerPending = true; showOffer(); }
   }, opened() { if (Date.now() - lastCheck >= 60000) void check(); }};

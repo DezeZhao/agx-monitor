@@ -5,6 +5,7 @@ python tests/native_124_dispatch.py path/to/lib/bin.js sdk|desktop tools|drop|lo
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+from pathlib import Path
 import sys
 import time
 from unittest.mock import patch
@@ -16,6 +17,24 @@ from native_schedule_stop import HeldReply, Provider, until
 import dsh_alerts
 import dsh_context
 import dsh_control
+
+
+def linux_shell_pid(marker, inner_pid):
+    # Bubblewrap gives each command a private PID namespace. Match the shell's
+    # open marker and innermost PID so an inherited descriptor on sleep cannot
+    # identify the wrong process. Only the host PID is meaningful to worker_alive.
+    for proc in Path("/proc").iterdir():
+        if not proc.name.isdecimal():
+            continue
+        try:
+            if not (proc / "fd/9").samefile(marker):
+                continue
+            for line in (proc / "status").read_bytes().splitlines():
+                if line.startswith(b"NSpid:") and int(line.split()[-1]) == inner_pid:
+                    return int(proc.name)
+        except (FileNotFoundError, PermissionError, ProcessLookupError):
+            continue
+    return None
 
 
 def scenario(ready, queues, requests, cwd):
@@ -84,6 +103,10 @@ def scenario(ready, queues, requests, cwd):
                     tool = 'pwsh'
                     cmd = (f"Set-Content -LiteralPath '{cwd}/{tag}.pid' -Value $PID; Start-Sleep -Seconds {seconds}; "
                            f"Set-Content -LiteralPath '{cwd}/{tag}.end' -Value done")
+                elif sys.platform == 'linux':
+                    tool = 'bash'
+                    cmd = (f"exec 9>'{cwd}/{tag}.pid' && echo $BASHPID >&9 && "
+                           f"sleep {seconds} && echo done > '{cwd}/{tag}.end'")
                 else:
                     tool = 'bash'
                     cmd = f"echo $$ > '{cwd}/{tag}.pid' && sleep {seconds} && echo done > '{cwd}/{tag}.end'"
@@ -100,13 +123,17 @@ def scenario(ready, queues, requests, cwd):
                         line = pid_file.read_text(encoding='utf-8-sig')
                     except (FileNotFoundError, PermissionError):
                         return None
-                    return int(line.strip()) if line.endswith('\n') else None
+                    if not line.endswith('\n'):
+                        return None
+                    pid = int(line.strip())
+                    return linux_shell_pid(pid_file, pid) if sys.platform == 'linux' else pid
                 pid = until('native tool start',started,15)
                 assert routing.worker_alive(pid)
                 return req,future,pid
             a, left, pid = launch('cancel',10)
             b, right, other = launch('keep',5)
-            assert pid!=other and session(a)!=session(b)
+            assert pid != other, (pid, other)
+            assert session(a) != session(b)
             assert status(a,session(a),False)=='aborted'
             assert not left.result(12)[-1]['ok']
             until('target tool exit',lambda:not routing.worker_alive(pid),6)
