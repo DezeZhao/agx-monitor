@@ -6886,7 +6886,7 @@ html[data-agy-mode="glance"] #agy-glance {
 #agy-glance .ag-status-line { gap: 4px; }
 #agy-glance [data-state] { --gl-ink: var(--ink-2); --gl-bg: var(--surface-warm); }
 #agy-glance [data-state="running"] { --gl-ink: var(--accent-text); --gl-bg: var(--agy-tint); }
-#agy-glance [data-state="pending"] { --gl-ink: var(--amber); --gl-bg: var(--amber-soft); }
+#agy-glance :is([data-state="pending"], [data-state="aborted"]) { --gl-ink: var(--amber); --gl-bg: var(--amber-soft); }
 #agy-glance [data-state="completed"] { --gl-ink: var(--sage); --gl-bg: var(--sage-soft); }
 #agy-glance [data-state="failed"] { --gl-ink: var(--crimson); --gl-bg: var(--crimson-soft); }
 #agy-glance-status {
