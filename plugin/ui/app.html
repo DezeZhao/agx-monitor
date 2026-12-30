@@ -5490,7 +5490,7 @@ html:root :is(.workspace-warning, .cli-auto, .tools-check, .workspace-check,
 
 /* Tier 1 — compact actions beside status text. */
 #codex-context .ctx-actions button, #multi-task-deck #mt-expand-btn, .agy-history-btn,
-.update-bar button, .goal-tools button, .shell .cli-badge {
+.update-bar button, .goal-tools button {
   box-sizing: border-box; height: 23px; min-height: 23px; padding: 0 10px;
   border-radius: 999px; font: 500 11.5px/1 var(--sans);
 }
@@ -5511,7 +5511,34 @@ html:root :is(.workspace-warning, .cli-auto, .tools-check, .workspace-check,
 #ctx-compact.confirm:hover:enabled {
   background: color-mix(in srgb, var(--action) 24%, var(--surface));
 }
-.shell .cli-badge { font-variant-numeric: tabular-nums; }
+.shell .cli-footer { padding: 3px 12px; min-height: 28px; }
+.shell .cli-badge {
+  box-sizing: border-box; height: 20px; min-height: 20px; padding: 0 7px; gap: 5px;
+  border-radius: 999px; border: 1px solid transparent; background: transparent; color: var(--ink-2);
+  font: 500 11px/1 var(--sans); font-variant-numeric: tabular-nums;
+}
+.shell .cli-badge::before { width: 5.5px; height: 5.5px; background: var(--status-ok); }
+.shell .cli-badge[data-agy-missing="1"]::before { background: var(--ink-3); }
+.shell .cli-badge:hover, .shell .cli-badge:focus-visible {
+  background: var(--surface-hover); border-color: var(--border-soft); color: var(--ink);
+}
+.shell .cli-badge[data-tone="new"] {
+  color: var(--accent-text); background: var(--agy-tint); border-color: transparent;
+}
+.shell .cli-badge[data-tone="new"]::before { background: var(--agy-blue); }
+.shell .cli-badge[data-tone="new"]:is(:hover, :focus-visible) {
+  background: color-mix(in srgb, var(--agy-blue) 18%, var(--surface));
+  border-color: color-mix(in srgb, var(--agy-blue) 32%, transparent);
+  color: var(--accent-text);
+}
+.shell .cli-badge[data-tone="old"] {
+  color: var(--crimson); background: var(--crimson-soft); border-color: transparent;
+}
+.shell .cli-badge[data-tone="old"]::before { background: var(--crimson); }
+.shell .cli-badge[data-tone="old"]:is(:hover, :focus-visible) {
+  border-color: color-mix(in srgb, var(--crimson) 34%, transparent);
+  color: var(--crimson);
+}
 #codex-context .ctx-grid, #codex-context .ctx-foot { font-size: 12px; font-variant-numeric: tabular-nums; }
 
 /* Tier 2 — inline actions and composers. */
@@ -12236,7 +12263,21 @@ Tests: 8 passed, 8 total`}],files:[{path:"tests/session_cookie.test.ts",kind:"up
     }
   }
 
+  function enhanceCliBadge() {
+    const badge = document.getElementById('cli-badge');
+    const ver = document.getElementById('cli-version');
+    if (!badge || !ver) return;
+    const sync = () => {
+      const missing = /(?:未检测到|not detected|missing)/i.test(ver.textContent || '');
+      if (missing) badge.dataset.agyMissing = '1';
+      else delete badge.dataset.agyMissing;
+    };
+    sync();
+    new MutationObserver(sync).observe(ver, { childList: true, characterData: true, subtree: true });
+  }
+
   enhanceModelChip();
+  enhanceCliBadge();
   stabilizeModelSettings();
   enhancePersistentEffort();
   installSmartHistoryScope();

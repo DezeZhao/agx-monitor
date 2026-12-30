@@ -3978,7 +3978,21 @@
     }
   }
 
+  function enhanceCliBadge() {
+    const badge = document.getElementById('cli-badge');
+    const ver = document.getElementById('cli-version');
+    if (!badge || !ver) return;
+    const sync = () => {
+      const missing = /(?:未检测到|not detected|missing)/i.test(ver.textContent || '');
+      if (missing) badge.dataset.agyMissing = '1';
+      else delete badge.dataset.agyMissing;
+    };
+    sync();
+    new MutationObserver(sync).observe(ver, { childList: true, characterData: true, subtree: true });
+  }
+
   enhanceModelChip();
+  enhanceCliBadge();
   stabilizeModelSettings();
   enhancePersistentEffort();
   installSmartHistoryScope();
