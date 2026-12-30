@@ -2079,7 +2079,10 @@ html .shell #side-search:focus-visible, html #picker-search:focus-visible {
   font: 400 11.5px/16px var(--sans); color: var(--ink-2);
 }
 .task-options .task-copy .session-fields { min-width: 0; }
-.task-options .task-copy .ws-tag { flex: none; }
+.shell :is(.task-copy, .side-meta) .ws-tag {
+  flex: none; height: 16px; padding: 0 5.5px; border-radius: 999px;
+  font: 500 10px/1 var(--sans);
+}
 
 /* History footer. Scope inline containment to the inner list, never the
    positioned popup. The deck already contributes 14px on either side. */
