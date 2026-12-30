@@ -571,7 +571,7 @@ async function run(){
   input().focus(); input().setSelectionRange(2,4);
   for(const status of ['completed','aborted','failed']){
     left.status=left.turns[0].status=status; left.turns[0].can_continue=true; await refresh();
-    check(!button().disabled && button().textContent==='回复并继续' && form().querySelector('small').textContent==='发送后，将在原会话开始下一轮。' &&
+    check(!button().disabled && button().textContent==='回复并继续' && form().querySelector('small').textContent.includes('回执将发至「'+left.turns[0].conversation_id+'」') &&
       input().value==='left draft' && replies.length===0,'manual continuation '+status);
   }
   left.status=left.turns[0].status='running'; left.turns[0].can_continue=false;

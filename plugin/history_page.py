@@ -4,11 +4,13 @@ from copy import deepcopy
 import hashlib
 import json
 import os
+from pathlib import Path
 from threading import Lock
 import time
 from typing import NamedTuple
 
 import routing
+import run_models
 from monitor_language import active_language
 
 
@@ -128,6 +130,7 @@ class GlobalSources(NamedTuple):
     native: dict
     quota: dict | None
     pending: bool
+    progress: dict | None = None
 
 
 def source_stamp(files, titles, changes=None):
@@ -136,10 +139,17 @@ def source_stamp(files, titles, changes=None):
         bindings = [(sid, t["source"], t["rollout_path"]) for sid, (t, _) in files.native.items()]
         base = _digest([titles, files.fixed, bindings])
         native = {sid: _digest(record) for sid, record in files.native.items()}
-        catalog = _digest([base, native])
+        catalog = _digest([base, native, files.progress])
         if changes is not None:
             changes.update(base=catalog if files.pending else base, native=native,
                            catalog=catalog, quota=files.quota)
+            if files.progress and not files.pending:
+                # Ignore only the DB file and WAL stamps. Retain transcript,
+                # ownership, history, delivery and interaction revisions.
+                changes.update(progress=files.progress, progress_base=_digest(
+                    [titles, files.fixed[0][3:], files.fixed[1:], native]))
+            changes["local_exec"] = {sid:t for sid, (t, _) in files.native.items()
+                                     if t["source"] == "exec"}
         return _digest([catalog, files.quota])
     if changes is not None and isinstance(files, tuple) and len(files) == 7:
         minute, jobs, launches, related, external, paths, quota = files
@@ -150,13 +160,22 @@ def source_stamp(files, titles, changes=None):
             native = {sid:rev for sid,rev,_ in external}
             external = [(sid,issue) for sid,_,issue in external]
         fixed, updates = [], {}
+        sessions = {row[8] for row in jobs if row[1] == "dsh" and row[2] != "pending" and len(row)>8}
+        logs, other_paths = {}, []
+        for path, stamp in paths:
+            log = Path(path)
+            if log.parent.name in sessions and log.name.startswith("session.v"):
+                logs.setdefault(log.parent.name, []).append((path, stamp))
+            else:
+                other_paths.append((path, stamp))
         for row in jobs:
             if row[1] == "dsh" and row[2] != "pending":
                 fixed.append((*row[:3], *row[4:13]))
-                updates[row[0]] = (row[3], *row[13:], native.get(row[8]) if len(row)>8 else None)
+                sid = row[8] if len(row)>8 else None
+                updates[row[0]] = (row[3], *row[13:], native.get(sid), tuple(logs.get(sid, ())))
             else:
                 fixed.append(row)
-        changes.update(base=_digest([titles, minute, fixed, launches, related, external, paths]), updates=updates,
+        changes.update(base=_digest([titles, minute, fixed, launches, related, external, other_paths]), updates=updates,
                        catalog=_digest([files[:-1], titles]), quota=quota)
     return _digest([files, titles])
 
@@ -164,6 +183,10 @@ def source_stamp(files, titles, changes=None):
 def _refresh(build, detail, prior, changes, conversation):
     _, directory, _, versions = prior
     field = "native" if "native" in changes else "updates"
+    if field == "native" and changes.get("progress") != versions.get("progress"):
+        if not changes.get("progress_base") or changes["progress_base"] != versions.get("progress_base"):
+            return None
+        field = "progress"
     changed = [key for key, stamp in changes[field].items() if versions[field].get(key) != stamp]
     if not 0 < len(changed) <= 8:
         return None
@@ -194,14 +217,7 @@ def _refresh(build, detail, prior, changes, conversation):
 
 def _database_stamp():
     db = routing.database()
-    result = []
-    for path in (db, db.with_name(db.name + "-wal")):
-        try:
-            st = path.stat()
-            result.append((st.st_mtime_ns, st.st_size))
-        except OSError:
-            result.append(None)
-    return result
+    return run_models.signature(db), routing.panel_wal_signature(db)
 
 
 def read(build, detail, *, stamp, conversation, deck, query, page, limit, sid="", did="",
@@ -220,7 +236,9 @@ def read(build, detail, *, stamp, conversation, deck, query, page, limit, sid=""
     if cached is None and not query and changes and not force:
         with _lock:
             prior = next((v for (s, _), v in reversed(_catalogs.items())
-                          if s == scope and v[3] and v[3]["base"] == changes["base"]), None)
+                          if s == scope and v[3] and (v[3]["base"] == changes["base"] or
+                              (changes.get("progress_base") and
+                               changes["progress_base"] == v[3].get("progress_base")))), None)
         if prior:
             cached = _refresh(build, detail, prior, changes, conversation)
             if cached:
@@ -350,9 +368,18 @@ def read(build, detail, *, stamp, conversation, deck, query, page, limit, sid=""
     if not individual and len(group) > 1:
         hydrated = build(-1, "", "", conversation, "", selection=([], group, [], 0), detail=True)
         combined = {row_key(s): s for s in hydrated["sessions"]}
+    if not individual and not conversation and changes and changes.get("local_exec"):
+        # Hydrate unbound exec rows together, using only the files that passed
+        # discovery. Owned rows still resolve their complete launch history.
+        local = [changes["local_exec"][k[2]] for k in requests
+                 if k[:2] == ("codex", "") and not directory[k].get("dispatch_ids")
+                 and k[2] in changes["local_exec"]]
+        if len(local) > 1:
+            hydrated = build(-1, "", "", "", "", selection=(local, [], [], 0), detail=True)
+            combined.update((row_key(s), s) for s in hydrated["sessions"] if not s.get("dispatch_ids"))
     for k, (at, dispatch, cache_key) in requests.items():
         full = combined.get(k)
-        if not full or dispatch not in full.get("dispatch_ids", ()):
+        if not full or (dispatch and dispatch not in full.get("dispatch_ids", ())):
             hydrated = detail(k[2], dispatch, k[0], conversation)
             full = next((s for s in hydrated["sessions"] if row_key(s) == k), None)
         if full:

@@ -580,7 +580,7 @@ def notify_conversation(
 def control_dsh_watch(
     conversation_id: Annotated[str, Field(description="Original Antigravity conversation ID.")],
     revision: Annotated[int, Field(description="Exact revision shown by the panel.")],
-    action: Annotated[Literal["inspect","settings","override","automation"], Field(description="Manage DSH receipt or session settings.")],
+    action: Annotated[Literal["inspect","settings","override","automation","recipients"], Field(description="Manage DSH receipt or session settings.")],
     data: Annotated[dict | None, Field(description="Bound panel request. Changes require confirmation.")] = None,
 ) -> CallToolResult:
     import dsh_receipts
@@ -759,38 +759,39 @@ def get_codex_state(
         if refresh_executors:
             import executables
             executables.refresh()
-        cid = conversation_id or (routing.overview_conversation(overview_owner) if all_history else "")
-        context = _panel_context(cid, cwd) or {}
-        scope = "" if all_history else cid
-        limit = _state_limit(limit, scope)
-        query = query.strip()[:240]
-        context["language"] = preferred_language()
-        context["history_scope"] = "all" if all_history else "current"
-        if query:
-            context["history_query"] = query
-        deck = cid if include_conversation_tasks and (all_history or query or history_page) else ""
-        if include_conversation_tasks and all_history and browse_owner:
-            deck = routing.identity(browse_owner)
-        if preview_history:
-            context["supports_history_previews"] = True
-        runtime = updates.monitor.runtime_state(poll=True)
-        if history_page is not None:
-            context["history_page"] = history_page
-        paging = (dict(deck_page=deck_page, list_revision=list_revision, anchor=anchor,
-                       focus_executor=focus_executor, focus_owner=focus_owner)
-                  if history_page is not None or include_conversation_tasks else None)
-        changes = {}
-        stamp = _source_stamp(session_id, dispatch_id, scope, changes, catalog=bool(paging and not last_fingerprint))
-        fp = _fingerprint(limit, session_id, dispatch_id, [context, deck, paging] if paging else context, scope, stamp=stamp)
-        if fp == last_fingerprint:
-            payload = {"language": preferred_language(), "changed": False, "fingerprint": fp,
-                       "server_time_ms": int(time.time() * 1000), "runtime": runtime}
-            if _payload_size(payload) > MAX_PAYLOAD_BYTES:
-                raise ValueError("Dashboard payload exceeds its byte budget")
-            return CallToolResult(content=[TextContent(type="text", text="unchanged")], structuredContent=payload)
-        state = _compact_state(limit=limit, session_id=session_id, dispatch_id=dispatch_id, fingerprint=fp, context={**context, "runtime": runtime},
-                               conversation=scope, query=query, empty=not cid and not all_history, deck_conversation=deck,
-                               preview_history=preview_history, history_page=history_page, paging=({**paging, "changes": changes} if paging else None), stamp=stamp)
+        with routing.panel_database():
+            cid = conversation_id or (routing.overview_conversation(overview_owner) if all_history else "")
+            context = _panel_context(cid, cwd) or {}
+            scope = "" if all_history else cid
+            limit = _state_limit(limit, scope)
+            query = query.strip()[:240]
+            context["language"] = preferred_language()
+            context["history_scope"] = "all" if all_history else "current"
+            if query:
+                context["history_query"] = query
+            deck = cid if include_conversation_tasks and (all_history or query or history_page) else ""
+            if include_conversation_tasks and all_history and browse_owner:
+                deck = routing.identity(browse_owner)
+            if preview_history:
+                context["supports_history_previews"] = True
+            runtime = updates.monitor.runtime_state(poll=True)
+            if history_page is not None:
+                context["history_page"] = history_page
+            paging = (dict(deck_page=deck_page, list_revision=list_revision, anchor=anchor,
+                           focus_executor=focus_executor, focus_owner=focus_owner)
+                      if history_page is not None or include_conversation_tasks else None)
+            changes = {}
+            stamp = _source_stamp(session_id, dispatch_id, scope, changes, catalog=bool(paging and not last_fingerprint))
+            fp = _fingerprint(limit, session_id, dispatch_id, [context, deck, paging] if paging else context, scope, stamp=stamp)
+            if fp == last_fingerprint:
+                payload = {"language": preferred_language(), "changed": False, "fingerprint": fp,
+                           "server_time_ms": int(time.time() * 1000), "runtime": runtime}
+                if _payload_size(payload) > MAX_PAYLOAD_BYTES:
+                    raise ValueError("Dashboard payload exceeds its byte budget")
+                return CallToolResult(content=[TextContent(type="text", text="unchanged")], structuredContent=payload)
+            state = _compact_state(limit=limit, session_id=session_id, dispatch_id=dispatch_id, fingerprint=fp, context={**context, "runtime": runtime},
+                                   conversation=scope, query=query, empty=not cid and not all_history, deck_conversation=deck,
+                                   preview_history=preview_history, history_page=history_page, paging=({**paging, "changes": changes} if paging else None), stamp=stamp)
     except Exception as exc:
         return _state_error(exc)
     return CallToolResult(

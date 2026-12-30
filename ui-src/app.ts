@@ -124,6 +124,7 @@ type Turn = {
   dsh_synced_ms?:number;
   dsh_scheduled?:boolean;
   receipt_policy?:'normal'|'silent';
+  continue_receipt_policy?:'normal'|'silent';
   dsh_external_started_ms?:number;
   dispatch_created_ms?:number;
   dsh_permission?:string;
@@ -3091,10 +3092,7 @@ function render(focusedTurn?: Turn, cohort = computeMultiTaskCohort(state.sessio
           <summary><span>${canSteer(received) ? (received.transport_kind === 'codex_exec' ? tr("本轮结束后补充") : tr("插队补充")) : tr("回复并继续")}</span><small></small></summary>
           <form class="reply-compose" data-parent="${esc(parent)}">
           <textarea rows="2" required data-editor="reply:${esc(parent)}" maxlength="1000000" aria-label="${tr("回复本轮")}" placeholder="${tr("写下给执行器的回复…")}"></textarea>
-          ${canResumeHere?chatSelect()+ownershipField(received):''}
-          ${executor==='dsh' && app && !allHistory && !demoMode && received.continue_revision && !canSteer(received) &&
-            received.conversation_id===state.conversation_id && (!received.session_owner || received.session_owner===senderChat()) ? `<label class="receipt-choice">${language==='en'?'Receipt':'本次回执'}
-            <select data-receipt><option value="">${language==='en'?'Inherit':'继承父单'}</option><option value="normal">${language==='en'?'Normal':'正常通知'}</option><option value="silent">${language==='en'?'Silent':'静默完成'}</option></select></label>` : ''}
+          ${!demoMode && canContinue(received) && received.continue_revision ? replyReceiptFields() : ''}
           <div class="reply-actions"><small role="status"></small><button type="submit">${tr("回复并继续")}</button></div>
           <p role="alert" hidden></p></form></details>` : ''}</div>`;
     });
@@ -3654,9 +3652,14 @@ function requestReceiptRefresh() {
 function schedulePoll() {
   if (!panelStarted || panelSuspended || paneDisposed) return;
   window.clearTimeout(pollTimer);
-  const active = state.pending_choice || choiceChecks.size || state.sessions?.some(s =>
+  const urgent = state.pending_choice || choiceChecks.size;
+  const running = state.sessions?.some(s =>
     s.status === 'running' || s.turns.some(t => t.worker_running || t.status === 'running' || t.compact_action?.state === 'running'));
-  const delay = active || quietPolls < 2 ? 800 : Math.min(4800, quietPolls * 800);
+  // A busy worker can stay quiet for minutes. Keep confirmations and the first
+  // poll fast, then bound the cost of both streaming and unchanged responses.
+  const delay = urgent || !lastFingerprint ? 800 : running
+    ? Math.min(3200, 1400 + quietPolls * 600)
+    : Math.min(4800, Math.max(800, quietPolls * 800));
   pollTimer = window.setTimeout(() => { void pollNow(); }, delay);
 }
 
@@ -5017,7 +5020,10 @@ function ownershipArgs(t:RouteTarget,form:HTMLFormElement) {
   const sender=senderChat(), field=form.querySelector<HTMLSelectElement>('[data-ownership]');
   if(!sender || (t.session_owner && t.session_owner!==sender && (!field?.value || field.dataset.choice!==ownershipKey(t))))
     throw Error(language==='en'?'Choose a sending chat and recipient.':'请选择发起对话和收件对话。');
-  return {conversation_id:sender,...(field?.value?{ownership:field.value}:{}),
+  return routeArgs(t,sender,field?.value);
+}
+function routeArgs(t:RouteTarget,sender:string,ownership?:string) {
+  return {conversation_id:sender,...(ownership?{ownership}:{}),
     ...(t.owner_revision!==undefined?{expected_owner_revision:t.owner_revision}:{}),
     ...(isWebMode && state.chat_tokens?.[sender]?{chat_token:state.chat_tokens[sender]}:{})};
 }
@@ -5039,7 +5045,6 @@ function wireOwnerFields(form:HTMLFormElement, refresh:()=>void) {
   if(field)field.value=ownerPicks.get(field.dataset.choice!)||'';
   if(field)field.onchange=()=>{
     ownerPicks.set(field.dataset.choice!,field.value);
-    if(form.dataset.parent)syncReply(form);
   };
 }
 function openNativeSessions() {
@@ -5220,7 +5225,129 @@ function openNativeSessions() {
   if(senderChat() && path)void find(0);
 }
 
-const receiptDrafts = new Map<string,string>();
+type ReplyRecipient = {id:string; title:string};
+type ReceiptDraft = {key:string; request:number; policy?:string; other:boolean; target:string;
+  peers?:ReplyRecipient[]; failed?:boolean};
+const receiptDrafts = new Map<string,ReceiptDraft>();
+
+// A bound App chat initiates its own replies. In a standalone panel the
+// selected session's owner supplies the sender, independent of native imports.
+function replySender(turn?:Turn):string {
+  return hostConversation || turn?.session_owner || turn?.conversation_id || '';
+}
+
+function replyReceiptFields(): string {
+  const en=language==='en';
+  return `<div class="reply-options">
+    <label class="receipt-choice">${en?'Receipt':'回执方式'}
+      <select data-receipt><option value="normal">${en?'Normal':'正常通知'}</option><option value="silent">${en?'Silent':'静默回执'}</option></select></label>
+    <label class="receipt-choice">${en?'Recipient':'接收对话'}
+      <select data-recipient-mode><option value="parent">${en?'Parent chat':'继承父单'}</option><option value="other">${en?'Other chat':'其他对话'}</option></select></label>
+    </div><div data-reply-target hidden>
+      <label class="recipient-choice">${en?'Target chat':'目标对话'}
+        <select data-reply-chat></select></label>
+    </div>`;
+}
+
+async function loadReplyChats(parent:string, sender:string, owner:string, draft:ReceiptDraft) {
+  const request=++draft.request;
+  try {
+    let peers:ReplyRecipient[];
+    if(isWebMode){
+      const response=await fetch('/api/dispatch/recipients',{method:'POST',
+        headers:{'Content-Type':'application/json','X-Monitor-Action':'recipients'},
+        body:JSON.stringify({conversation_id:sender,chat_token:state.chat_tokens?.[sender]})});
+      if(!response.ok)throw Error();
+      peers=(await response.json()).recipients;
+    } else {
+      const result=await app!.callServerTool({name:'control_dsh_watch',arguments:{conversation_id:sender,revision:0,action:'recipients'}});
+      if(result.isError)throw Error();
+      peers=(result.structuredContent as {recipients:ReplyRecipient[]}).recipients;
+    }
+    if(request!==draft.request || !Array.isArray(peers))throw Error();
+    draft.peers=peers.filter(peer=>peer.id!==owner && peer.id!==sender);
+    if(sender!==owner)draft.peers.unshift({id:sender,title:chatLabel(sender)});
+  } catch { if(request===draft.request)draft.failed=true; }
+  if(receiptDrafts.get(parent)!==draft || request!==draft.request || replySender(replyTurn(parent))!==sender)return;
+  const form=document.querySelector<HTMLFormElement>('form[data-parent="'+CSS.escape(parent)+'"]');
+  if(form)syncReply(form);
+}
+
+function syncReceipt(form:HTMLFormElement, turn:Turn, busy:boolean):boolean {
+  const parent=form.dataset.parent!;
+  const choice=form.querySelector<HTMLSelectElement>('[data-receipt]');
+  if(!choice)return true;
+  const mode=form.querySelector<HTMLSelectElement>('[data-recipient-mode]')!;
+  const chat=form.querySelector<HTMLSelectElement>('[data-reply-chat]')!;
+  const sender=replySender(turn);
+  const key=JSON.stringify([sender,turn.session_owner,turn.conversation_id,turn.latest_parent,turn.native_session_id,turn.owner_revision,turn.continue_revision]);
+  let pref=receiptDrafts.get(parent);
+  if(pref?.key!==key){
+    pref={key,request:0,other:false,target:'',policy:pref?.policy};
+    receiptDrafts.set(parent,pref);
+  }
+  const saved=pref;
+  choice.value=saved.policy || turn.continue_receipt_policy || turn.receipt_policy || 'normal';
+  mode.value=saved.other?'other':'parent';
+  choice.disabled=busy;
+  mode.disabled=busy || !sender;
+  choice.onchange=()=>{saved.policy=choice.value;syncReply(form)};
+  mode.onchange=()=>{
+    saved.other=mode.value==='other';
+    saved.target='';
+    if(saved.other){
+      saved.peers=undefined;
+      saved.failed=false;
+      void loadReplyChats(parent,sender,turn.session_owner || turn.conversation_id!,saved);
+    }
+    syncReply(form);
+  };
+  form.querySelector<HTMLElement>('[data-reply-target]')!.hidden=!saved.other;
+  chat.disabled=busy || !saved.other || !saved.peers?.length;
+  chat.required=saved.other;
+  if(saved.other){
+    const en=language==='en';
+    const hint=saved.failed ? (en?'Could not load chats. Reselect Other chat.':'读取失败，请重新选择其他对话') :
+      !saved.peers ? (en?'Loading…':'正在读取…') : !saved.peers.length ?
+        (en?'No other chats in this project':'同项目下暂无其他对话') : (en?'Choose a chat':'选择对话');
+    const peers=saved.peers || [];
+    if(chat.options[0]?.text!==hint || chat.options.length!==peers.length+1 || peers.some((p,i)=>chat.options[i+1]?.value!==p.id)){
+      chat.replaceChildren(new Option(hint,''));
+      for(const peer of peers){
+        const option=new Option(peer.title || peer.id,peer.id);
+        if(peer.title)option.dataset.detail=peer.id;
+        chat.add(option);
+      }
+    }
+    chat.value=saved.target;
+    chat.onchange=()=>{saved.target=chat.value;syncReply(form)};
+  }
+  return !saved.other || !!chat.value;
+}
+
+function replyRecipientHint(turn:Turn, draft?:ReceiptDraft):string {
+  const en=language==='en';
+  const other=draft?.other;
+  if(other && !draft.target){
+    if(draft.failed)return en?'Reselect Other chat to try again.':'请重新选择「其他对话」重试。';
+    if(!draft.peers)return en?'Loading chats…':'正在读取对话…';
+    if(!draft.peers.length)return en?'No other chats available.':'暂无可选的其他对话。';
+    return en?'Choose a target chat.':'请选择目标对话。';
+  }
+  // Keep follows the latest session owner even when replying from an older turn.
+  const id=other ? draft.target : turn.session_owner || turn.conversation_id || '';
+  const titles=state.chat_titles || {};
+  const peer=other ? draft.peers?.find(p=>p.id===id) : undefined;
+  const title=(Object.hasOwn(titles,id) ? titles[id] : '') || peer?.title || '';
+  const duplicate=title && Object.keys(titles).some(key=>key!==id && titles[key]===title);
+  const name=(duplicate ? chatLabel(id,title) : title.trim()) || id || (en?'the parent chat':'父单所属对话');
+  const silent=(draft?.policy || turn.continue_receipt_policy || turn.receipt_policy)==='silent';
+  const destination=other
+    ? en?'The session, receipt and future notices will go to “'+name+'”.':'会话、回执和后续通知将转交给「'+name+'」。'
+    : en?'The receipt will go to “'+name+'”.':'回执将发至「'+name+'」。';
+  return destination+(silent ? (en?' No alert on ordinary success.':'正常完成时不提醒。') : '');
+}
+
 const steerNotices = new Map<string, PanelSteer>();
 
 function steerStatus(receipt: PanelSteer): string {
@@ -5242,13 +5369,7 @@ function syncReply(form: HTMLFormElement): void {
   const draft = replyDrafts.get(parent);
   const input = form.querySelector('textarea')!;
   const text = draft?.text || '';
-  wireOwnerFields(form,render);
-  const choice=form.querySelector<HTMLSelectElement>('[data-receipt]');
-  if(choice){
-    choice.disabled=!!draft?.sending;
-    choice.value=receiptDrafts.get(parent)||'';
-    choice.onchange=()=>{receiptDrafts.set(parent,choice.value)};
-  }
+  const validReceipt=!!turn && syncReceipt(form,turn,!!draft?.sending);
   const drawer = form.closest<HTMLDetailsElement>('.reply-drawer');
   if (drawer) {
     drawer.querySelector('summary small')!.textContent = text ? tr("草稿") : '';
@@ -5267,20 +5388,18 @@ function syncReply(form: HTMLFormElement): void {
   form.dataset.steerSent = sentSteer ? '1' : '0';
   input.placeholder = steering ? tr("输入补充指令…") : tr("写下给执行器的回复…");
   const button = form.querySelector<HTMLButtonElement>('button[type=submit]')!;
-  const pendingOwner=form.querySelector<HTMLSelectElement>('[data-ownership]');
-  if(pendingOwner)pendingOwner.disabled=input.readOnly;
   syncSelects(form);
   const busyGoal = goalResumeBusy(turn, text);
-  button.disabled = (!canContinue(turn) && !steering) || busyGoal || input.readOnly ||
-    !!(pendingOwner && !pendingOwner.value) || (turn?.session_owner!==undefined && !senderChat());
+  button.disabled = !validReceipt || (!canContinue(turn) && !steering) || busyGoal || input.readOnly || !replySender(turn);
   button.textContent = input.readOnly ? tr("发送中…") : exec ? tr("提交补充") : steering ? tr("插队发送") : tr("回复并继续");
   const hint = form.querySelector('.reply-actions small')!;
+  const recipient=turn && canContinue(turn) ? replyRecipientHint(turn,receiptDrafts.get(parent)) : '';
   if (turn?.dsh_external_running) {
     hint.textContent = busyGoal ? tr("请等当前回合结束后再恢复目标。")
-      : canContinue(turn) ? tr("定时任务执行中。发送后最多等 120 秒，空闲后继续。")
+      : canContinue(turn) ? tr("定时任务执行中。发送后最多等 120 秒，空闲后继续。")+' '+recipient
       : tr("DSH 会话正在使用中，请等当前回合结束。");
   } else hint.textContent = canContinue(turn)
-    ? turn?.latest_parent ? (language==='en'?'Continues the latest turn in this session.':'将在这条会话的最新一轮之后继续。') : tr("发送后，将在原会话开始下一轮。")
+    ? (turn?.latest_parent ? (language==='en'?'Continues after the latest turn. ':'将从最新一轮继续。') : '')+recipient
     : steering
       ? sentSteer ? steerStatus(receipt)
         : exec ? tr("exec 不支持中途插话。本轮结束后会尝试续跑。")
@@ -5342,25 +5461,30 @@ async function sendReply(form: HTMLFormElement): Promise<void> {
       void pollNow();
       return;
     }
-    const scope=turn.session_owner!==undefined ? ownershipArgs(turn,form) : {conversation_id:turn.conversation_id};
+    const choice=form.querySelector<HTMLSelectElement>('[data-receipt]');
+    const pref=choice && receiptDrafts.get(parent);
+    const recipient=pref?.other ? pref.target : '';
+    if(pref?.other && !recipient)throw Error(language==='en'?'Choose a chat.':'请选择接收对话。');
+    const scope=routeArgs(turn,replySender(turn),recipient?'switch':'keep');
+    const policy=recipient ? choice!.value : pref?.policy;
     const args = {parent_dispatch_id:turn.latest_parent||parent, dispatch_id:draft.dispatchId, ...scope,
       expected_parent_revision:turn.continue_revision || '', reply:draft.text, origin:'panel'};
     type ReplyResult = DashboardState & {dispatch_receipt?: {dispatch_id:string;recipient?:string;ownership?:string}; error?:string};
     let result: ReplyResult | undefined;
     if (isWebMode) {
       const response = await fetch('/api/dispatch/continue', {method:'POST',
-        headers:{'Content-Type':'application/json', 'X-Monitor-Action':'continue'}, body:JSON.stringify(args)});
+        headers:{'Content-Type':'application/json', 'X-Monitor-Action':'continue'}, body:JSON.stringify({...args,
+          ...(policy?{receipt_policy:policy}:{}),...(recipient?{recipient}:{})})});
       result = await response.json();
       if (!response.ok) throw Error(result?.error || tr("发送失败，请重试"));
     } else {
       if (!app || !connected) throw Error(tr("面板尚未连接，请稍后重试"));
-      const policy=form.querySelector<HTMLSelectElement>('[data-receipt]')?.value;
       if(policy){
         const {conversation_id,origin,...fields}=args;
         const grant=await app.callServerTool({name:'control_dsh_watch',arguments:{
-          conversation_id,revision:0,action:'override',data:{...fields,receipt_policy:policy}
+          conversation_id,revision:0,action:'override',data:{...fields,receipt_policy:policy,...(recipient?{recipient}:{})}
         }},{timeout:260000});
-        if(grant.isError || !(grant.structuredContent as any)?.confirmed || conversation_id!==state.conversation_id) {
+        if(grant.isError || !(grant.structuredContent as any)?.confirmed || (hostConversation && conversation_id!==hostConversation) || receiptDrafts.get(parent)!==pref) {
           throw Error(language==='en'?'Receipt confirmation cancelled.':'本次回执设置未确认。');
         }
       }
@@ -5371,7 +5495,6 @@ async function sendReply(form: HTMLFormElement): Promise<void> {
     if (result?.dispatch_receipt?.dispatch_id !== args.dispatch_id) throw Error(result?.error || tr("未收到匹配的派单回执，请重试"));
     replyDrafts.delete(parent);
     receiptDrafts.delete(parent);
-    ownerPicks.delete(ownershipKey(turn));
     if (hostConversation && hostConversation !== args.conversation_id) return;
     turn.can_continue = false;
     pinnedTarget = {dispatchId:args.dispatch_id};
@@ -5380,6 +5503,15 @@ async function sendReply(form: HTMLFormElement): Promise<void> {
     stateEpoch++;
     lastFingerprint = '';
     const receipt = result.dispatch_receipt;
+    if (recipient && receipt.recipient===recipient && recipient!==hostConversation) {
+      homeSelection={key:selectedKey,sid:selectedSid};
+      browseOwner=recipient;
+      allHistory=true;
+      historyPage=deckPage=0;
+      listRevision='';
+      deckExpanded=false;
+      syncHistoryScopes();
+    }
     if (browseOwner && receipt.ownership === 'switch' && receipt.recipient === hostConversation) {
       browseOwner = '';
       deckPage = 0;

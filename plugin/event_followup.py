@@ -880,20 +880,21 @@ def _delivery_loop(sock, agentapi, events_dir, build, pool):
     last_scan = None
     _delivery_log("registered", instance=pool.instance)
     recover_at = heartbeat_at = 0
+    import updates
+    probe = updates.RuntimeProbe()
     reloading = False
     check_at = time.monotonic() + 3
     while True:
         pool.collect()
         if time.monotonic() >= check_at:
             try:
-                if pool.active:
-                    import updates
-                    reloading = bool(build and updates.runtime_build(Path(__file__).resolve().parent) != build)
-                replacement = None if pool.active else _listener_generation(build)
-                if not pool.active:
-                    reloading = False
-                if replacement:
-                    return replacement
+                root = Path(__file__).resolve().parent
+                changed = not build or updates._updating(root) or probe.read(root, time.monotonic()) != build
+                reloading = bool(pool.active and build and changed)
+                if changed and not pool.active:
+                    replacement = _listener_generation(build)
+                    if replacement:
+                        return replacement
             except BlockingIOError:
                 pass  # An installer is still committing. Keep the old loop alive.
             except Exception as exc:

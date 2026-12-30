@@ -782,6 +782,9 @@ select[hidden] { display:none !important }
 }
 .field-picker + .picker-options [role=option][aria-selected=true] { font-weight:600 }
 .field-picker + .picker-options { padding:5px; border-radius:16px }
+.reply-options { display:flex; flex-wrap:wrap; column-gap:16px }
+.reply-options .receipt-choice { min-width:0; flex-wrap:wrap }
+.reply-compose [data-reply-target][hidden] { display:none }
 .receipt-choice .field-picker { width:auto; min-height:30px; padding:4px 9px; font-size:12px }
 .receipt-choice .field-picker > span { max-width:100% }
 .picker-options [role="option"][aria-selected="true"] {
@@ -930,7 +933,7 @@ select[hidden] { display:none !important }
   color: var(--ink); font: 13px/1.6 var(--sans); }
 .reply-compose textarea:focus-visible { outline: 2px solid var(--clay); outline-offset: 1px; }
 .reply-actions { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 6px; }
-.reply-actions small { color: var(--ink-2); font: 11px/1.5 var(--sans); }
+.reply-actions small { min-width:0; overflow-wrap:anywhere; color: var(--ink-2); font: 11px/1.5 var(--sans); }
 .reply-actions button { flex: none; color: var(--surface); background: var(--ink); border: 0; border-radius: 10px;
   padding: 7px 13px; font: 600 12px/1.5 var(--sans); cursor: pointer; }
 .reply-actions button:disabled { opacity: .45; cursor: default; }

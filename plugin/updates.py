@@ -192,8 +192,9 @@ def missing_runtime(root):
     return ""
 
 
-def runtime_build(root):
-    """Read current bytes. An in-place edit may preserve all Windows stat fields."""
+def runtime_build(root, *, cache=None):
+    """Explicit checks always read current bytes, including same-stat Windows edits."""
+    refreshed = {}
     digest = hashlib.sha256()
     try:
         if (version_number(installed_version(root)) >= (2, 8, 8) or
@@ -219,9 +220,18 @@ def runtime_build(root):
                 if not stat.S_ISREG(info.st_mode):
                     continue
                 digest.update(path.relative_to(root).as_posix().encode() + b"\0")
-                digest.update(hashlib.sha256(path.read_bytes()).digest())
+                key = (path, info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+                part = cache.get(key) if cache is not None else None
+                if part is None:
+                    part = hashlib.sha256(path.read_bytes()).digest()
+                if cache is not None:
+                    refreshed[key] = part
+                digest.update(part)
     except OSError:
         return ""  # The caller must not treat an unreadable build as verified.
+    if cache is not None:
+        cache.clear()
+        cache.update(refreshed)
     return digest.hexdigest()[:24]
 
 
@@ -476,6 +486,71 @@ def idle_dispatches(home, *, timeout=12, include_legacy=True):
             yield
 
 
+class DirectoryChanges:
+    """Nonblocking Windows subtree notification. No worker thread or event queue."""
+    def __init__(self):
+        self.handle = None
+        self.identity = None
+
+    def close(self):
+        if self.handle:
+            self.kernel.FindCloseChangeNotification(self.handle)
+            self.handle = None
+
+    def __del__(self):
+        self.close()
+
+    def quiet(self, root):
+        if os.name != "nt":
+            return False
+        import ctypes
+        from ctypes import wintypes as wt
+        try:
+            st = root.stat()
+            identity = (root, st.st_dev, st.st_ino)
+            if self.handle and self.identity == identity:
+                result = self.kernel.WaitForSingleObject(self.handle, 0)
+                if result == 258:  # WAIT_TIMEOUT
+                    return True
+                if result == 0 and self.kernel.FindNextChangeNotification(self.handle):
+                    return False
+            self.close()
+            kernel = ctypes.WinDLL("kernel32")
+            kernel.FindFirstChangeNotificationW.restype = wt.HANDLE
+            # Names, directory replacement, attributes, size, writes and security.
+            handle = kernel.FindFirstChangeNotificationW(str(root), True, 0x11f)
+            if handle and handle != wt.HANDLE(-1).value:
+                self.kernel, self.handle, self.identity = kernel, wt.HANDLE(handle), identity
+        except (OSError, AttributeError):
+            self.close()
+        return False
+
+
+class RuntimeProbe:
+    """Bounded fast path for periodic checks only. A missing watch fails open to a full read."""
+    def __init__(self):
+        self.watch = DirectoryChanges()
+        self.parts = {}
+        self.checked = float("-inf")
+        self.build = ""
+
+    def read(self, root, now):
+        audit = now - self.checked >= 60 or now < self.checked
+        if os.name == "nt":
+            # Arm before reading. A concurrent edit will invalidate the next sample.
+            if self.watch.quiet(root) and self.build and not audit:
+                return self.build
+            self.build = runtime_build(root)
+            self.checked = now
+        else:
+            # POSIX ctime changes even if an editor restores mtime and size.
+            if audit:
+                self.parts.clear()
+                self.checked = now
+            self.build = runtime_build(root, cache=self.parts)
+        return self.build
+
+
 class MonitorUpdates:
     def __init__(self, root):
         self.root = root
@@ -483,6 +558,7 @@ class MonitorUpdates:
         self.loaded_build = runtime_build(root) if self.loaded_version else ""
         self._polled_at = float("-inf")
         self._runtime = None
+        self._probe = RuntimeProbe()
         self._runtime_lock = threading.Lock()
         self.check_lock = threading.Lock()
         self.apply_lock = threading.Lock()
@@ -491,8 +567,7 @@ class MonitorUpdates:
         self.check_error = ""
 
     def runtime_state(self, *, poll=False):
-        # Only coalesce frequent panel polls. Explicit health/update checks,
-        # dispatch admission and the sidecar always read fresh bytes.
+        # Explicit update and dispatch checks always read fresh bytes.
         with self._runtime_lock:
             return self._runtime_state(poll)
 
@@ -515,7 +590,12 @@ class MonitorUpdates:
                 and "tool_loading" in self._runtime
                 and self._runtime["installed_version"] == installed):
             return self._runtime
-        build = runtime_build(self.root) if installed else ""
+        if poll:
+            build = self._probe.read(self.root, now) if installed else ""
+        else:
+            self._probe.build = ""
+            self._probe.parts.clear()
+            build = runtime_build(self.root) if installed else ""
         if installed and installed_version(self.root) != installed:
             installed = build = ""  # The manifest changed while we were reading.
         # A missing or malformed manifest must not look like an unchanged

@@ -106,6 +106,28 @@ def worker_database():
             _worker_db.reset(token)
 
 
+_panel_db = ContextVar("monitor_panel_db", default=None)
+
+
+@contextmanager
+def panel_database():
+    """Share one read connection per refresh, never a transaction across reads."""
+    path = database()
+    if not path.is_file() or _panel_db.get() is not None:
+        yield
+        return
+    uri = path.as_uri()
+    if uri.startswith("file://") and not uri.startswith("file:///"):
+        uri = "file:////" + uri.removeprefix("file://")
+    with closing(sqlite3.connect(uri + "?mode=ro", uri=True, timeout=12)) as db:
+        db.row_factory = sqlite3.Row
+        token = _panel_db.set((path, db))
+        try:
+            yield
+        finally:
+            _panel_db.reset(token)
+
+
 def worker_change_stamp():
     """Observe external commits without keeping a read transaction across pipe waits."""
     shared = _worker_db.get()
@@ -128,6 +150,8 @@ def connection(write=False, *, timeout=12):
 def _connection(write, timeout):
     path = database()
     shared = _worker_db.get()
+    panel = _panel_db.get() if not write and timeout == 12 and shared is None else None
+    shared = shared or panel
     reuse = shared is not None and shared[0] == path and not shared[1].in_transaction
     if not reuse and not write and not path.is_file():
         yield None
@@ -164,7 +188,7 @@ def _connection(write, timeout):
                 _ensure_schema(db)
         else:
             db.execute("BEGIN")
-            if not reuse and not db.execute("SELECT 1 FROM sqlite_master WHERE name='jobs'").fetchone():
+            if (not reuse or panel) and not db.execute("SELECT 1 FROM sqlite_master WHERE name='jobs'").fetchone():
                 yield None
                 return
         yield db
@@ -1211,7 +1235,7 @@ def _dispatch_receipt(db, conversation, job_id, *, replayed):
                                             "owner_revision","session_warning") if k in route})
         receipt["resume_session_id"] = route["route_session"]
         receipt["first_binding"] = not route["previous_owner"]
-    if row["executor"] == "dsh" or row["status"] == "pending":
+    if row["executor"] == "dsh" or row["status"] == "pending" or receipt.get("parent_dispatch_id"):
         receipt.update(dsh_alerts.public(db, job_id))
     if row["executor"] == "dsh":
         value = db.execute("SELECT json_extract(trace,'$.goal') FROM jobs WHERE id=?", (job_id,)).fetchone()[0]
@@ -1324,7 +1348,8 @@ def continue_dispatch(conversation, parent_dispatch_id, dispatch_id, reply, *, e
                       ownership=None, expected_owner_revision=None):
     session_routes.choice(ownership)
     reap_interrupted()
-    evidence = _continuation_evidence(conversation, parent_dispatch_id, dispatch_id)
+    recipient = (alerts or {}).get("recipient")
+    evidence = _continuation_evidence(recipient or conversation, parent_dispatch_id, dispatch_id)
     with connection(True) as db:
         return _continue_dispatch_in_tx(db, conversation, parent_dispatch_id, dispatch_id, reply,
             expected_parent_revision=expected_parent_revision, origin=origin, effort=effort,
@@ -1374,9 +1399,26 @@ def _continue_dispatch_in_tx(db, conversation, parent_dispatch_id, dispatch_id, 
             raise ParentRevisionError("Native session changed")
         if parent["conversation"] != initiator and not evidence:
             raise ValueError("Verify the current project before continuing")
-        route = session_routes.decision(db,initiator,executor,sid,ownership,expected_owner_revision,origin,
+        target = (alerts or {}).get("recipient")
+        if target:
+            if (executor not in ("dsh","codex") or origin != "panel" or ownership != "switch"
+                    or not expected_parent_revision or type(expected_owner_revision) is not int
+                    or not evidence or target == parent["conversation"]
+                    or (target != initiator and not session_routes._shared_project(initiator, target))):
+                raise ParentRevisionError("Refresh the session and choose a recipient again.")
+            if initiator not in (parent["conversation"], target):
+                # Authorize the sender as well as the destination against the native session.
+                session_routes.decision(db,initiator,executor,sid,"keep",expected_owner_revision,origin,
                                         parent=parent_dispatch_id,evidence=evidence)
+        route = session_routes.decision(db,target or initiator,executor,sid,ownership,expected_owner_revision,origin,
+                                        parent=parent_dispatch_id,evidence=evidence)
+        if target:
+            if route["previous_owner"] != parent["conversation"]:
+                raise ParentRevisionError("Session ownership changed. Refresh and choose again.")
+            route["initiated_by"] = initiator
         conversation = route["recipient"]
+    if alerts and alerts.get("recipient") and conversation != alerts["recipient"]:
+        raise ParentRevisionError("The confirmed recipient no longer matches this session.")
     if conversation != initiator and alerts and alerts.get("notify") == "session":
         raise ValueError("Only the recipient can grant notification access. Omit notify_mode to inherit.")
     if mode is not None and (mode not in ("write", "read-only") or parent["executor"] != "dsh"):
@@ -2824,10 +2866,19 @@ def reap_interrupted(conversation=""):
                                   WHERE job_id=? AND json_extract(event,'$.phase')='waiting'""", (row["id"],))
 
 
-def fingerprint():
+def panel_wal_signature(path):
+    # A read-only poll can create a zero-byte WAL, then the last writable
+    # connection removes it. Neither changes any pages. Keep the main file
+    # stamp for checkpoints and the full WAL signature for live commits.
+    stamp = run_models.signature(path.with_name(path.name + "-wal"))
+    return stamp if stamp and stamp[0] else None
+
+
+def fingerprint(*, session_files=None):
     reap_interrupted()
     try:
-        st = database().stat()
+        path = database()
+        st = path.stat()
         # Host transcripts and DSH request headers can arrive between worker events.
         with connection() as db:
             paths = set()
@@ -2835,13 +2886,19 @@ def fingerprint():
             if db is not None:
                 if db.execute("PRAGMA user_version").fetchone()[0] >= 9:
                     interactions = db.execute("SELECT total(interaction_revision) FROM jobs WHERE interaction_revision>0").fetchone()[0]
-                rows = db.execute("SELECT conversation,executor,trace FROM jobs WHERE status='running' OR updated>? ORDER BY updated DESC LIMIT 200",
-                                  (now_ms() - 30_000,))
-                for row in rows:
-                    paths.update(run_models.transcript_paths(row["conversation"]))
-                    if row["executor"] == "dsh":
-                        paths.update(run_models.dsh_paths(json.loads(row["trace"]).get("session_id")))
-        return (st.st_mtime_ns, st.st_size, run_models.signature(database().with_suffix('.sqlite-wal')), interactions, tuple(run_models.signature(path) for path in sorted(paths)))
+                rows = db.execute("""SELECT conversation,executor,json_extract(trace,'$.session_id') AS sid
+                                  FROM jobs WHERE status='running' OR updated>? ORDER BY updated DESC LIMIT 200""",
+                                  (now_ms() - 30_000,)).fetchall()
+                for owner in {r["conversation"] for r in rows}:
+                    paths.update(run_models.transcript_paths(owner))
+                for sid in sorted({r["sid"] for r in rows if r["executor"] == "dsh" and isinstance(r["sid"],str)}):
+                    logs = run_models.dsh_paths(sid)
+                    if session_files is None:
+                        paths.update(logs)
+                    else:
+                        session_files[sid] = [(str(p), run_models.signature(p)) for p in logs]
+        return (st.st_mtime_ns, st.st_size, panel_wal_signature(path), interactions,
+                tuple(run_models.signature(p) for p in sorted(paths)))
     except FileNotFoundError:
         return (0, 0)
 
@@ -3102,12 +3159,12 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
         tables = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
         policies = {}
         if "monitor_receipt_policy" in tables:
-            dsh_ids = [did for did, row in rows.items() if row["executor"] == "dsh"]
-            for start in range(0, len(dsh_ids), 300):
-                batch = dsh_ids[start:start+300]
+            policy_ids = list(rows)
+            for start in range(0, len(policy_ids), 300):
+                batch = policy_ids[start:start+300]
                 slots = ",".join("?" for _ in batch)
                 policies.update(db.execute(f"""SELECT dispatch,policy FROM monitor_receipt_policy
-                    WHERE dispatch IN ({slots}) AND policy IN ('normal','silent')""", batch))
+                    WHERE dispatch IN ({slots})""", batch))
         children, workspaces, panel_steers = {}, set(), {}
         dispatches = [] if catalog else list(rows)
         for start in range(0, len(dispatches), 300):
@@ -3132,8 +3189,13 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
             fields = dict(dispatch_created_ms=row["created"], followup_mode=row["followup_mode"], parent_dispatch_id=row["parent_dispatch_id"] if "parent_dispatch_id" in row.keys() else None,
                           origin=row["origin"] if "origin" in row.keys() else "agent", can_continue=False,
                           native_session_id=sid)
-            if did in policies:
+            # A normal DSH launch without overrides deliberately writes no policy row.
+            # Do not infer delivery for unstarted jobs, legacy imports or unknown policies.
+            if policies.get(did) in ("normal", "silent"):
                 fields["receipt_policy"] = policies[did]
+            elif (did not in policies and row["executor"] == "dsh" and row["started"] is not None
+                  and version >= 6 and row["attempt_id"]):
+                fields["receipt_policy"] = "normal"
             if traces[did].get("initiated_by"):
                 fields["initiated_by"] = traces[did]["initiated_by"]
             if did in children:
@@ -3180,6 +3242,11 @@ def merge_sessions(sessions, limit, requested, repo_identity, format_time, conve
                 trace = json.loads(head["trace"])
                 if (trace.get("session_route") and (head["native_session_id"] or trace.get("session_id")) == sid
                         and trace.get("handoff_from") != sid and _resolve_lineage_workdir(db, head, trace)):
+                    if head["id"] not in rows and head["id"] not in policies and "monitor_receipt_policy" in tables:
+                        head_policy = dsh_alerts.policy(db, head["id"])
+                        policies[head["id"]] = head_policy["policy"] if head_policy else "normal"
+                    # The old turn keeps its own badge. Only the composer follows the new head.
+                    fields["continue_receipt_policy"] = "silent" if policies.get(head["id"]) == "silent" else "normal"
                     fields.update(can_continue=True, latest_parent=head["id"], continue_revision=
                                   dispatch_status.panel_revision(head["conversation"], head["id"], db))
     for s in sessions:

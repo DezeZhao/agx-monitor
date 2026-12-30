@@ -4,6 +4,18 @@
 
 ## v2.8.15
 
+[#139](https://github.com/Lyl101010/antigravity-codex-monitor/issues/139) 减少面板刷新和事件监听的重复读盘。DSH 运行进度变化时优先更新受影响的会话。单笔任务连接常驻 DSH 服务时省去额外的命令行进程。#139 保持开放，剩余架构改造计划在 v2.8.16 完成。
+
+Panel refreshes and the event listener now read fewer files. DSH progress updates refresh affected sessions when possible. Single dispatches connect directly to resident DSH services. Issue #139 remains open for the remaining architecture work planned for v2.8.16.
+
+[#140](https://github.com/Lyl101010/antigravity-codex-monitor/issues/140) 在 App 和独立浏览器中续派 Codex 或 DSH 任务时，只需选择回执方式和接收对话。App 从当前对话发起，独立浏览器面板从选中任务的所属对话发起。跨对话续派可保留父单收件人，也可在本机确认后转给发起对话或同项目其他对话。
+
+The App and standalone browser now offer separate receipt and recipient menus for Codex and DSH replies. The reply form shows the receiving chat. Changing it transfers the session and future notices after local confirmation.
+
+[#128](https://github.com/Lyl101010/antigravity-codex-monitor/issues/128) 已启动的 DSH 任务采用默认正常通知时也会显示回执标识。续派转交后，旧轮次保留当时的回执标识。
+
+DSH turns now show a normal receipt badge even when the default required no override. Earlier turns retain their own badges after a transfer.
+
 [#137](https://github.com/Lyl101010/antigravity-codex-monitor/issues/137) 缩短派单和续接工具的说明，省去输入结构中重复的自动标题。保留全部参数、默认值与运行时校验。根据桌面宿主实测更新工具用量估算。
 
 Dispatch and continuation use shorter descriptions and omit redundant input titles. All parameters, defaults and runtime checks are preserved. Tool estimates reflect measurements from the desktop host.

@@ -403,15 +403,14 @@ def run_dsh(job, trace, diagnostics, control=None):
             return "aborted"
         bridged = bool(trace.get("dsh_host"))
         watcher = nullcontext(threading.Event()) if bridged else None
-        direct = bridged and bool(trace.get("batch_launch"))
         # A resident already owns the task and cancellation protocol. Keep its
         # socket in this worker. Standalone CLIs still require tree supervision.
-        stream = dsh_native.HostStream(body, withdrawn) if direct else subprocess.Popen(
+        stream = dsh_native.HostStream(body, withdrawn) if bridged else subprocess.Popen(
             dsh_control.command(args, flag), stdin=task, stdout=subprocess.PIPE, stderr=diagnostics, cwd=cwd,
             env=env, start_new_session=os.name != "nt", encoding="utf-8", errors="replace",
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         with stream as child, (watcher or dsh_control.watch(child, flag)) as stopped:
-            lines = child.lines if direct else stdout_queue(child.stdout)
+            lines = child.lines if bridged else stdout_queue(child.stdout)
             next_poll = rescan_at = 0
             control_stamp = None
             cancelled = False
@@ -442,10 +441,7 @@ def run_dsh(job, trace, diagnostics, control=None):
                                 state = dsh_control.verify_stop(job, trace)
                                 if state not in ("completed", "failed"):
                                     cancelled = True
-                                    if direct:
-                                        child.stop()
-                                    else:
-                                        dsh_control.stop_tree(child)
+                                    child.stop()
                                     break
                             else:
                                 cancelled = True
@@ -771,6 +767,7 @@ def main(job_id, attempt=None, ticket=None):
         try:
             if ticket and launch.get("batch_profile") != batch_dispatch.profile():
                 raise ValueError("DSH profile changed. No prompt submitted.")
+            delay = .25
             while parent:
                 check_cancel()
                 with routing.connection() as db:
@@ -778,7 +775,8 @@ def main(job_id, attempt=None, ticket=None):
                 if not active:
                     break
                 routing.reap_interrupted()
-                time.sleep(0.25)
+                time.sleep(delay)
+                delay = min(1., delay * 2)
             check_cancel()
             if job["executor"] == "dsh":
                 control = resources.enter_context(dsh_control.live_run())
@@ -799,6 +797,7 @@ def main(job_id, attempt=None, ticket=None):
                 plan = routing.claim_job_resources(db, job, plan)
             # A source write queued while a checkout was copying local changes
             # may only start after those exact attempts have finished the snapshot.
+            delay = .2
             while plan.wait_for:
                 check_cancel()
                 with routing.connection() as db:
@@ -809,7 +808,8 @@ def main(job_id, attempt=None, ticket=None):
                 if not copying:
                     break
                 routing.reap_interrupted()
-                time.sleep(.2)
+                time.sleep(delay)
+                delay = min(1., delay * 2)
             check_cancel()
             created = []
             workdir = str(dispatch_workspace.working_directory(job, plan=plan, created=created))
@@ -926,5 +926,5 @@ if __name__ == "__main__":
             for future in futures:
                 future.result()
     else:
-        with routing.worker_database() if len(sys.argv) == 4 else nullcontext():
+        with routing.worker_database():
             main(*sys.argv[1:])

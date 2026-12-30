@@ -432,7 +432,6 @@
   "面板尚未连接，请稍后重试": "Panel disconnected. Try again shortly.",
   "未收到匹配的答题回执，请重试": "No matching answer receipt received. Try again.",
   "请先填写回复。": "Enter a reply first.",
-  "发送后，将在原会话开始下一轮。": "Your reply starts the next round in the original session.",
   "定时任务执行中。发送后最多等 120 秒，空闲后继续。": "A scheduled task is running. Your reply will wait up to 120 seconds for it to finish.",
   "请等当前回合结束后再恢复目标。": "Wait for this turn to finish before resuming the Goal.",
   "DSH 会话正在使用中，请等当前回合结束。": "This DSH session is busy. Wait for the current turn to finish.",

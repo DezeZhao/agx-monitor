@@ -619,18 +619,20 @@ def _collect_exec_threads(limit, include_session_ids, scan_sessions=True, *, db_
                     omitted_ms = to_epoch_ms(rows.pop()[4])
                     # SQLite's updated_at is stored in whole seconds.
                     latest_omitted_ms = omitted_ms + 999 if omitted_ms is not None else float("inf")
+                # For explicit IDs use the primary key. Unary + keeps SQLite
+                # from scanning every thread of a given source for each batch.
                 if include_session_ids:
                     ids = tuple(include_session_ids)
                     for start in range(0, len(ids), 500):
                         batch = ids[start:start + 500]
                         placeholders = ",".join("?" for _ in batch)
-                        rows += con.execute(query + f" WHERE source = 'exec' AND id IN ({placeholders})", batch).fetchall()
+                        rows += con.execute(query + f" WHERE +source = 'exec' AND id IN ({placeholders})", batch).fetchall()
                 # The global query stays exec-only. Query a desktop thread only by its owned ID.
                 ids = tuple(owned)
                 for start in range(0, len(ids), 500):
                     batch = ids[start:start+500]
                     placeholders = ",".join("?" for _ in batch)
-                    rows += con.execute(query + f" WHERE source = 'vscode' AND id IN ({placeholders})", batch).fetchall()
+                    rows += con.execute(query + f" WHERE +source = 'vscode' AND id IN ({placeholders})", batch).fetchall()
             def indexed_files():
                 for row in rows:
                     path = existing_rollout(pathlib.Path(clean_path(row[1]))) if row[1] else None
@@ -2121,29 +2123,84 @@ def conversation_fingerprint(conversation, session_id="", dispatch_id=""):
             latest_codex_quota(islice(quota_paths, _QUOTA_HOT_PATH_LIMIT)))
 
 
+_discovery_lock = threading.Lock()
+_discovery_watch = updates.DirectoryChanges()
+_discovery = None
+
+
+def _native_directory(catalog):
+    """Reuse only a watched tree with an unchanged index and ownership set."""
+    global _discovery
+    versions = {}
+    if os.name != "nt" or not SESSIONS_DIR.is_dir():
+        return _collect_exec_threads(-1, (), versions=versions, catalog=catalog)[0], versions
+    owned = owned_rollouts(routing.native_launches("", "", -1))
+    def index_key():
+        db = state_database()
+        return db, run_models.signature(db), run_models.signature(db.with_name(db.name + "-wal"))
+    with _discovery_lock:
+        quiet = _discovery_watch.quiet(SESSIONS_DIR)
+        key = (SESSIONS_DIR, index_key(), owned)
+        now = time.monotonic()
+        if quiet and not catalog and _discovery and _discovery[0] == key and now < _discovery[1]:
+            return _discovery[2:]
+        _discovery = None
+        rows, _ = _collect_exec_threads(-1, (), versions=versions, catalog=catalog, owned=owned)
+        # Index entries outside the watched directory must still be checked.
+        if key[1] == index_key() and all(r["rollout_path"] and
+                pathlib.Path(r["rollout_path"]).is_relative_to(SESSIONS_DIR) for r in rows):
+            _discovery = key, now + 5, rows, versions
+        return rows, versions
+
+
 def compute_fingerprint(include_session_id="", include_dispatch_id="", *, catalog=False):
     # Quiet native sessions can cross the inactivity threshold without another file write.
     import dsh_context
-    parts = [routing.fingerprint(), int(time.time() // 60), dsh_context.fingerprint()]
+    session_files = {}
+    parts = [routing.fingerprint(session_files=session_files), int(time.time() // 60)]
+    external = dsh_context.fingerprint()
+    projections = {sid: rev for sid, rev, _ in external or ()}
+    progress = {}
+    live_sessions = set()
     quota_paths = {}
     recover_launchers()
     with routing.connection() as db:
         if db is not None and db.execute("PRAGMA user_version").fetchone()[0] >= 9:
             parts.append(_related_revisions(db))
+            if (db.execute("PRAGMA user_version").fetchone()[0] == routing.SCHEMA_VERSION and
+                    db.execute("SELECT 1 FROM jobs WHERE status='running' AND executor='dsh' LIMIT 1").fetchone()):
+                # Only activity within an already bound DSH attempt can use
+                # the narrow merge. Changes to other jobs invalidate its base.
+                fixed = []
+                for row in db.execute("""SELECT id,conversation,executor,status,attempt_id,cancel_requested,
+                        interaction_revision,native_session_id,native_turn_id,started,resume,
+                        CASE WHEN status='running' THEN json_extract(trace,'$.session_id') END,updated,
+                        CASE WHEN status='running' THEN json_extract(trace,'$.activity_revision') END
+                        FROM jobs ORDER BY id"""):
+                    if row[2] == "dsh" and row[3] == "running" and row[7]:
+                        fixed.append(tuple(row[:-2]))
+                        live_sessions.add(row[7])
+                        progress[row[0]] = (*row[-2:], projections.get(row[7]), session_files.get(row[7]))
+                    else:
+                        fixed.append(tuple(row))
+                parts.append(fixed)
             for (registered,) in db.execute("""SELECT native_rollout_path FROM jobs
                     WHERE executor='codex' AND native_rollout_path IS NOT NULL GROUP BY native_rollout_path
                     ORDER BY MAX(status='running') DESC, MAX(updated) DESC, native_rollout_path"""):
                 path = existing_rollout(pathlib.Path(registered))
                 if len(quota_paths) < _QUOTA_HOT_PATH_LIMIT:
                     quota_paths[path] = None
+    # Keep completed and unrelated sessions in the full invalidation key.
+    parts.append({sid: files for sid, files in session_files.items() if sid not in live_sessions})
+    parts.append(None if external is None else [
+        (sid, None if sid in live_sessions else rev, issue) for sid, rev, issue in external])
     dispatch_stat = _dispatch_log_stat()
     parts.extend((run_models.signature(workspace_names.dsh_groups.home() / "storages/workspace.json"),
                   dispatch_stat))
     # Use the same eligibility rules as the directory, including old unindexed
     # exec logs and explicitly registered desktop sessions. A write to an
     # unrelated desktop log or to its SQLite WAL cannot change the task list.
-    versions = {}
-    threads, _ = _collect_exec_threads(-1, (), versions=versions, catalog=catalog)
+    threads, versions = _native_directory(catalog)
     ledger = _launcher_snapshot(DISPATCH_LOG, dispatch_stat)
     focus = dispatch_session_ids(ledger, include_session_id, include_dispatch_id)
     native = {}
@@ -2155,7 +2212,7 @@ def compute_fingerprint(include_session_id="", include_dispatch_id="", *, catalo
     # An unbound launcher can match a different session after a new prompt.
     # Re-evaluate all candidates together until the launcher has a native ID.
     pending = any(not d.get("session_id") and d.get("status") == "running" for d in ledger)
-    return history_page.GlobalSources(parts, native, latest_codex_quota(quota_paths), pending)
+    return history_page.GlobalSources(parts, native, latest_codex_quota(quota_paths), pending, progress)
 
 
 
@@ -2283,12 +2340,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         action = {"/api/session-access":"session-access", "/api/dsh/schedules": "schedules", "/api/language": "language", "/api/conversation/delete": "delete", "/api/dispatch/stop": "stop",
-                  "/api/dispatch/continue": "continue", "/api/dispatch/native":"native", "/api/dispatch/steer": "steer",
+                  "/api/dispatch/recipients": "recipients", "/api/dispatch/continue": "continue", "/api/dispatch/native":"native", "/api/dispatch/steer": "steer",
                   "/api/dispatch/question/reply": "question_reply", "/api/dispatch/compact": "compact",
                   "/api/update/install": "update", "/api/update/cli": "update", "/api/update/dismiss": "update"}.get(self.path)
         if self.path == "/api/dispatch/subagents":
             action = "subagents"
-        reply_action = action in ("session-access", "continue", "question_reply", "steer", "native", "subagents", "schedules")
+        reply_action = action in ("recipients", "session-access", "continue", "question_reply", "steer", "native", "subagents", "schedules")
         if not action:
             self.send_error(404)
             return
@@ -2337,6 +2394,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 with routing.connection() as db:
                     routing.session_routes.check_project(db, initiator, data.get("cwd") or "", require=True)
                 result = routing.session_routes.discover(data.get("executor"),data["cwd"],data.get("offset",0),30)
+            elif action == "recipients":
+                import dsh_receipts
+                sender = routing.session_routes.web_owner(data)
+                result = {"recipients": dsh_receipts.reply_recipients(sender)}
             elif action == "continue":
                 options = dict(ownership=data.get("ownership"),expected_owner_revision=data.get("expected_owner_revision"),
                                origin="panel")
@@ -2351,7 +2412,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     if not owner:
                         raise ValueError(localize("当前对话找不到该父派单"))
                     initiator = data.get("conversation_id",owner[0])
-                    if initiator != owner[0] or "chat_token" in data:
+                    if "receipt_policy" in data or "recipient" in data:
+                        import dsh_receipts
+                        initiator = routing.session_routes.web_owner(data)
+                        fields = {k:v for k,v in data.items() if k not in ("conversation_id","chat_token","origin")}
+                        options["alerts"] = dsh_receipts.confirm_reply(initiator, fields)
+                    elif initiator != owner[0] or "chat_token" in data:
                         initiator = routing.session_routes.web_owner(data)
                     receipt = routing.continue_dispatch(initiator, parent, data.get("dispatch_id"), data.get("reply"),
                         expected_parent_revision=data.get("expected_parent_revision", ""), **options,
@@ -2397,9 +2463,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         url = urlsplit(self.path)
+        if url.path == "/api/state":
+            with routing.panel_database():
+                return self._read_request(url)
+        return self._read_request(url)
+
+    def _read_request(self, url):
         if url.path == "/api/health":
             import event_followup
-            status = updates.monitor.runtime_state()
+            status = dict(updates.monitor.runtime_state(poll=True))
+            status.pop("tool_loading", None)
             self.update_json(dict(ok=not status.get("runtime_error"), pid=os.getpid(), **status,
                                   listener=event_followup.listener_status()))
             return

@@ -583,11 +583,13 @@ async function run(){
   state.executors.codex.version='0.177.3';
   frame.src='panel.html';
   await until(()=>q('#chat-feed .round-pair'),'initial panel');
-  push();await wait(180);unchanged=true;
-  let start=polls;await wait(6500);
-  check(polls-start>=7 && polls-start<=9,'active refresh cadence');
+  state.fingerprint='streaming';push();await wait(180);
+  let start=polls;await wait(4400);
+  check(polls-start>=3 && polls-start<=4,'streaming refresh cadence '+(polls-start));
+  unchanged=true;start=polls;await wait(6500);
+  check(polls-start>=2 && polls-start<=3,'quiet running task backs off '+(polls-start));
   first.status=t.status='completed';t.final_message='done';push();await wait(40);
-  start=polls;await wait(23300);
+  start=polls;await wait(21500);
   check(polls-start>=4 && polls-start<=6,'idle refresh cadence');
   start=polls;Object.defineProperty(doc(),'hidden',{value:true,configurable:true});
   doc().dispatchEvent(new Event('visibilitychange'));await wait(5900);

@@ -86,7 +86,7 @@ def desktop_rows(body, timeout=None, *, connected=None):
 
 
 class HostStream:
-    """One authenticated socket owned by a single batch worker, with no CLI child.
+    """One authenticated socket owned by a single dispatch worker, with no CLI child.
 
     The resident host owns execution. Closing this socket only releases the client.
     The dispatch worker still requests and verifies native cancellation by attempt.

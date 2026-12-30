@@ -128,6 +128,26 @@ class TaskPages(unittest.TestCase):
         self.assertEqual(len(state["deck_keys"]), 18)
         self.assertEqual(state["history_session_ids"], ["thread-12"])
 
+    def test_normal_dsh_without_override_is_visible_only_for_a_started_attempt(self):
+        import dsh_alerts
+        self.seed(4)
+        with self.routing.connection(True) as db:
+            db.execute("UPDATE jobs SET conversation='ag'")
+            db.execute("UPDATE jobs SET attempt_id=NULL WHERE id='job-1'")
+            db.execute("UPDATE jobs SET started=NULL,status='pending' WHERE id='job-2'")
+            db.execute("UPDATE jobs SET executor='codex' WHERE id='job-3'")
+        for installed in (False, True):
+            if installed:
+                with self.routing.connection(True) as db:
+                    dsh_alerts.install(db)
+                    db.execute("INSERT INTO monitor_receipt_policy VALUES ('job-1','unknown','off','test',NULL)")
+            turns = {t["dispatch_id"]:t for s in self.read(session_id="thread-0")["sessions"]
+                     for t in s["turns"] if t.get("dispatch_id")}
+            self.assertEqual(turns["job-0"]["receipt_policy"], "normal")
+            self.assertNotIn("job-2", turns)  # Waiting for approval, still outside history.
+            for key in ("job-1", "job-3"):
+                self.assertNotIn("receipt_policy", turns[key])
+
     def test_receipts_and_run_order(self):
         import dsh_alerts
         self.seed(4)
