@@ -92,8 +92,11 @@ class ReplyDestination(unittest.TestCase):
         self.fields["ownership"] = "keep"
         with patch.object(dsh_receipts, "confirm"):
             dsh_receipts.panel_action("fresh", 0, "override", self.fields)
-            result = server.continue_monitor_dispatch(**self.fields, conversation_id="fresh", origin="panel")
-        receipt = result.structuredContent["dispatch_receipt"]
+            result = server.continue_monitor_dispatch(
+                **self.fields, conversation_id="fresh", origin="panel"
+            ).model_dump(by_alias=True)
+        self.assertFalse(result["isError"], result["structuredContent"])
+        receipt = result["structuredContent"]["dispatch_receipt"]
         self.assertEqual((receipt["initiated_by"], receipt["recipient"], receipt["receipt_policy"]),
                          ("fresh", "chat", "silent"))
 
@@ -101,10 +104,12 @@ class ReplyDestination(unittest.TestCase):
         self.prepare("silent", "codex")
         with patch.object(dsh_receipts, "confirm"):
             dsh_receipts.panel_action("fresh", 0, "override", dict(self.fields, recipient="fresh"))
-            result = server.continue_monitor_dispatch(**self.fields, conversation_id="fresh", origin="panel")
-        self.assertFalse(result.isError, result.structuredContent)
+            result = server.continue_monitor_dispatch(
+                **self.fields, conversation_id="fresh", origin="panel"
+            ).model_dump(by_alias=True)
+        self.assertFalse(result["isError"], result["structuredContent"])
         self.assertEqual(self.job("child")["conversation"], "fresh")
-        self.assertEqual(result.structuredContent["dispatch_receipt"]["receipt_policy"], "silent")
+        self.assertEqual(result["structuredContent"]["dispatch_receipt"]["receipt_policy"], "silent")
         with routing.connection(True) as db:
             receipt = dict(dispatch_id="child", executor="codex", status="completed", interaction_state="completed")
             self.assertTrue(dsh_alerts.suppress(db, receipt, "abc"))
