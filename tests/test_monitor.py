@@ -1514,10 +1514,15 @@ if sys.argv[1] != 'child':
                                      (['--enable-http'], {}, True), ([], {'CODEX_MONITOR_ENABLE_HTTP':'1'}, True)):
             with self.subTest(flags=flags, env=env):
                 calls = []
+                # This test runs __main__ four times in one interpreter. Observe
+                # startup without leaving a permanent poller on later test homes.
+                recovery_started = threading.Event()
                 with patch.dict(sys.modules, self.server_modules(calls)), patch.dict(os.environ, env, clear=True), \
                         patch.object(sys, 'argv', [str(path), *flags]), \
+                        patch('batch_dispatch.supervise', recovery_started.set), \
                         patch.object(self.dashboard, 'ThreadingHTTPServer', side_effect=OSError) as http:
                     runpy.run_path(str(path), run_name='__main__')
+                self.assertTrue(recovery_started.wait(2))
                 self.assertEqual(http.called, expected)
                 self.assertEqual(calls, ['mcp'])
 

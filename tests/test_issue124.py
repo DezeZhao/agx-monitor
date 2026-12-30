@@ -294,11 +294,18 @@ dsh_answers.tick = fail""")
         self.assertEqual(len(c.journal_entries()),2)
         standby.kill()
         standby.wait(timeout=5)
-        c.eventually(lambda: not routing.worker_alive(new))
+        # A killed listener can be gone before the last file handle is released.
+        def released():
+            if routing.worker_alive(new):
+                return False
+            try:
+                with events.locked(lease, wait=False):
+                    return True
+            except events.dispatch_log.LockBusy:
+                return False
+        c.eventually(released)
         with routing.connection() as db:
             self.assertFalse(events.listener_ready(db))
-        with events.locked(lease,wait=False):
-            pass
 
     def test_production_stall_deadlines_disconnect_reopen_no_new_work(self):
         c = self.c

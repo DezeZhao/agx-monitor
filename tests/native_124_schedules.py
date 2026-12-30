@@ -175,8 +175,18 @@ print(host['instance'])
                     slot = datetime.fromisoformat(receipt['scheduledAt'].replace('Z', '+00:00'))
                     return slot.timestamp() == when+7
                 until('committed second delivery', committed, 25)
+                # The SDK journals delivery before committing its native schedule.
+                # Wait for both next slots to reach the control snapshot. Using
+                # a pre-sync revision here can correctly trigger a stale rejection.
+                def advanced():
+                    snap = control(host)
+                    due = {p['id']: datetime.fromisoformat(p['due'].replace('Z', '+00:00')).timestamp()
+                           for p in snap['plans']}
+                    if due == {selected: when+60, tasks['queued']: when+67}:
+                        return snap
+                snap = until('both next slots visible to schedule control', advanced, 15)
+                assert snap['run'] == live, snap
                 assert runs()==[(selected,when*1000,'running')], runs()
-                snap = control(host)
                 result = control(host,'pause_and_stop',[selected,tasks['queued']],snap)
                 assert result['turn']=='stopped' and result['state']=='applied',result
                 first.release.set()
