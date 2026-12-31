@@ -3991,8 +3991,22 @@
     new MutationObserver(sync).observe(ver, { childList: true, characterData: true, subtree: true });
   }
 
+  function enhanceWorkspaceMenuBadge() {
+    const el = document.getElementById('menu-workspace-value');
+    if (!el) return;
+    const sync = () => {
+      const txt = (el.textContent || '').trim();
+      const kind = /worktree/i.test(txt) ? 'worktree'
+        : /^(?:原地|in-place)$/i.test(txt) ? 'in-place' : 'auto';
+      if (el.dataset.wsKind !== kind) el.dataset.wsKind = kind;
+    };
+    sync();
+    new MutationObserver(sync).observe(el, { childList: true, characterData: true, subtree: true });
+  }
+
   enhanceModelChip();
   enhanceCliBadge();
+  enhanceWorkspaceMenuBadge();
   stabilizeModelSettings();
   enhancePersistentEffort();
   installSmartHistoryScope();

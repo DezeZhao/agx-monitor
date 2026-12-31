@@ -4356,8 +4356,11 @@ html[data-agy-history="loading"] #refresh-btn.spinning svg { transition: none; t
 
 .shell :is(.file-kind, .mt-view-tag, .picker-badge),
 #inspection-entry small:not(:empty), #single-owner .session-owner { border-radius: 6px; }
-.shell .ws-tag.ws-inplace { background: var(--sage-soft); color: var(--sage); }
-html[data-theme] .shell .ws-tag.ws-worktree { background: var(--agy-tint); color: var(--accent-text); }
+.shell .ws-tag.ws-inplace,
+html[data-theme] #menu-workspace-value[data-ws-kind="in-place"] { background: var(--sage-soft); color: var(--sage); }
+html[data-theme] .shell .ws-tag.ws-worktree,
+html[data-theme] #menu-workspace-value[data-ws-kind="worktree"] { background: var(--agy-tint); color: var(--accent-text); }
+html[data-theme] #menu-workspace-value[data-ws-kind="auto"] { background: var(--surface-warm); color: var(--ink-2); }
 .shell .cli-footer { background: var(--surface-subtle); border-color: var(--border-soft); }
 
 /* Messages, Markdown and execution details. */
@@ -5478,10 +5481,15 @@ html:root :is(.workspace-warning, .cli-auto, .tools-check, .workspace-check,
 
 /* Tier 0 — read-only labels. */
 .shell :is(.mt-exec, .mt-status, .live-chip, .step-pill, .round-tag, .question-badge, .file-kind,
-  .steer-badge, .ws-tag, .proj-count), .shell .step-box .step-pill, #menu-workspace-value {
+  .steer-badge, .proj-count), .shell .step-box .step-pill {
   box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center;
   height: 20px; padding: 0 7px; border-radius: 999px;
   font: 500 11px/1.4 var(--sans); font-variant-numeric: tabular-nums;
+}
+.shell .ws-tag, html #menu-workspace-value {
+  box-sizing: border-box; display: inline-flex; align-items: center; justify-content: center; flex: none;
+  height: 16px; padding: 0 5.5px; border-radius: 999px;
+  font: 500 10px/1 var(--sans); font-variant-numeric: tabular-nums;
 }
 .shell :is(.mt-exec, .mt-status, .step-pill) { gap: 4px; }
 .shell .live-chip { padding: 0 8px; }
@@ -5859,10 +5867,6 @@ html .shell #side-search:focus-visible, html #picker-search:focus-visible {
   font: 400 11.5px/16px var(--sans); color: var(--ink-2);
 }
 .task-options .task-copy .session-fields { min-width: 0; }
-.shell :is(.task-copy, .side-meta) .ws-tag {
-  flex: none; height: 16px; padding: 0 5.5px; border-radius: 999px;
-  font: 500 10px/1 var(--sans);
-}
 
 /* History footer. Scope inline containment to the inner list, never the
    positioned popup. The deck already contributes 14px on either side. */
@@ -12276,8 +12280,22 @@ Tests: 8 passed, 8 total`}],files:[{path:"tests/session_cookie.test.ts",kind:"up
     new MutationObserver(sync).observe(ver, { childList: true, characterData: true, subtree: true });
   }
 
+  function enhanceWorkspaceMenuBadge() {
+    const el = document.getElementById('menu-workspace-value');
+    if (!el) return;
+    const sync = () => {
+      const txt = (el.textContent || '').trim();
+      const kind = /worktree/i.test(txt) ? 'worktree'
+        : /^(?:原地|in-place)$/i.test(txt) ? 'in-place' : 'auto';
+      if (el.dataset.wsKind !== kind) el.dataset.wsKind = kind;
+    };
+    sync();
+    new MutationObserver(sync).observe(el, { childList: true, characterData: true, subtree: true });
+  }
+
   enhanceModelChip();
   enhanceCliBadge();
+  enhanceWorkspaceMenuBadge();
   stabilizeModelSettings();
   enhancePersistentEffort();
   installSmartHistoryScope();
